@@ -1,0 +1,111 @@
+---
+interface Props {
+  id?: string;
+  eyebrow?: string;
+  title?: string;
+  description?: string;
+  href?: string;
+  ctaLabel?: string;
+  secondaryHref?: string;
+  secondaryLabel?: string;
+  posterSrc?: string;
+  posterAlt?: string;
+  class?: string;
+}
+
+const {
+  id,
+  eyebrow = '360 Tour',
+  title = 'Walk Through a Containerized Centrifuge Module',
+  description = 'See the centrifuge, piping, controls, and service space inside a real Dolphin containerized system. The full tour opens only when selected, so the page stays light.',
+  href = '/tour2/',
+  ctaLabel = 'Open 360 Tour',
+  secondaryHref = '/containerized-industrial-centrifuge/',
+  secondaryLabel = 'Containerized Systems',
+  posterSrc = '/images/homepage/tour2-virtual-tour-containerized-centrifuge-poster.webp',
+  posterAlt = 'Dolphin containerized centrifuge module interior with disc stack centrifuge and piping',
+  class: className = '',
+} = Astro.props;
+---
+
+<section id={id} class={`virtual-tour-teaser not-prose my-10 ${className}`}>
+  <div class="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+    <div class="grid lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.75fr)]">
+      <a
+        href={href}
+        class="group relative block min-h-[240px] overflow-hidden bg-navy"
+        aria-label={ctaLabel}
+      >
+        <img
+          src={posterSrc}
+          alt={posterAlt}
+          width="1600"
+          height="900"
+          loading="lazy"
+          class="virtual-tour-poster absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+        />
+        <span class="absolute left-4 top-4 inline-flex items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-sm font-bold text-navy shadow-sm">
+          <svg class="h-4 w-4 text-gold" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z" stroke="currentColor" stroke-width="2" />
+            <path d="M3.6 9h16.8M3.6 15h16.8M12 3c2 2.3 3 5.3 3 9s-1 6.7-3 9M12 3c-2 2.3-3 5.3-3 9s1 6.7 3 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          360
+        </span>
+        <span class="absolute inset-0 flex items-center justify-center">
+          <span class="flex h-16 w-16 items-center justify-center rounded-full bg-white/95 text-navy shadow-lg transition-transform duration-200 group-hover:scale-105">
+            <svg class="ml-1 h-7 w-7" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.5v13l10-6.5-10-6.5Z" />
+            </svg>
+          </span>
+        </span>
+      </a>
+
+      <div class="flex flex-col justify-center p-6 md:p-8">
+        <p class="mb-3 text-sm font-bold uppercase text-gold">{eyebrow}</p>
+        <h2 class="mb-4 font-heading text-2xl font-extrabold leading-tight text-navy md:text-3xl">{title}</h2>
+        <p class="mb-6 text-base leading-relaxed text-text-light">{description}</p>
+        <div class="flex flex-wrap gap-3">
+          <a
+            href={href}
+            class="inline-flex items-center justify-center gap-2 rounded-lg bg-gold px-5 py-3 text-sm font-bold text-navy transition-colors hover:bg-gold-light"
+          >
+            {ctaLabel}
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+          {secondaryHref && secondaryLabel && (
+            <a
+              href={secondaryHref}
+              class="inline-flex items-center justify-center rounded-lg border border-gray-300 px-5 py-3 text-sm font-bold text-navy transition-colors hover:border-gold hover:text-gold-dark"
+            >
+              {secondaryLabel}
+            </a>
+          )}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .virtual-tour-teaser :global(.virtual-tour-poster) {
+    height: 100% !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    object-fit: cover !important;
+  }
+
+  .virtual-tour-teaser h2 {
+    margin-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-bottom: 0 !important;
+  }
+
+  .virtual-tour-teaser p {
+    margin-top: 0 !important;
+  }
+</style>
