@@ -883,6 +883,14 @@ const normalizeSearchSchema = (schema: Record<string, any> | Record<string, any>
   return schema;
 };
 
+// A few legacy pages pass an array of schemas inside another schema array.
+// Emit each resulting schema in its own JSON-LD script instead of serializing
+// a top-level array, which search engines interpret less consistently.
+const flattenSchemaList = (schema: any): Record<string, any>[] => {
+  if (Array.isArray(schema)) return schema.flatMap(flattenSchemaList);
+  return schema ? [schema] : [];
+};
+
 // Build BreadcrumbList JSON-LD from breadcrumbs prop
 const breadcrumbJsonLd = breadcrumbs.length > 0 ? {
   "@context": "https://schema.org",
@@ -913,7 +921,7 @@ if (jsonLd) {
     allSchemas.push(jsonLd);
   }
 }
-const normalizedSchemas = normalizeSearchSchema(allSchemas) || [];
+const normalizedSchemas = flattenSchemaList(normalizeSearchSchema(allSchemas));
 ---
 
 <!doctype html>
