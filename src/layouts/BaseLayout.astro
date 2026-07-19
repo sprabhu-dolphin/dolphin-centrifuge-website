@@ -5,6 +5,7 @@ import Footer from '../components/Footer.astro';
 import StickyMobileCTA from '../components/StickyMobileCTA.astro';
 import Lightbox from '../components/Lightbox.astro';
 import Statcounter from '@statcounter/astro';
+import { normalizeSchemaIdentities } from '../lib/schema';
 
 
 interface Props {
@@ -921,7 +922,7 @@ if (jsonLd) {
     allSchemas.push(jsonLd);
   }
 }
-const normalizedSchemas = flattenSchemaList(normalizeSearchSchema(allSchemas));
+const normalizedSchemas = flattenSchemaList(normalizeSchemaIdentities(normalizeSearchSchema(allSchemas)));
 ---
 
 <!doctype html>
