@@ -71,6 +71,32 @@ const trackingAllowedHosts = (import.meta.env.PUBLIC_TRACKING_ALLOWED_HOSTS || i
   .split(',')
   .map((host) => host.trim())
   .filter(Boolean);
+const openAIAdsPixelId = String(import.meta.env.PUBLIC_OPENAI_ADS_PIXEL_ID || '').trim();
+const openAIAdsPixelBootstrap = openAIAdsPixelId
+  ? `(function() {
+var productionHosts = ${JSON.stringify(trackingAllowedHosts)};
+if (productionHosts.indexOf(window.location.hostname) === -1) {
+  window.__dolphinOpenAIAdsTrackingSuppressed = true;
+  return;
+}
+(function (w, d, s, u) {
+  if (w.oaiq) return;
+  var q = function () {
+    q.q.push(arguments);
+  };
+  q.q = [];
+  w.oaiq = q;
+  var js = d.createElement(s);
+  js.async = true;
+  js.src = u;
+  var f = d.getElementsByTagName(s)[0];
+  f.parentNode.insertBefore(js, f);
+})(window, document, "script", "https://bzrcdn.openai.com/sdk/oaiq.min.js");
+oaiq("init", {
+  pixelId: ${JSON.stringify(openAIAdsPixelId)},
+});
+})();`
+  : '';
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
   import.meta.env.DEV
     ? 'http://127.0.0.1:8787'
@@ -671,7 +697,14 @@ window.dolphinTrackPhoneClick = window.dolphinTrackPhoneClick || function(params
 };
 window.addEventListener('dolphin:generate-lead', function(event) {
   const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
-  window.dolphinTrackLead(detail);
+  try {
+    window.dolphinTrackLead(detail);
+  } catch (e) {}
+  if (detail.lead_type !== 'quote_request') return;
+  try {
+    if (typeof window.oaiq !== 'function') return;
+    window.oaiq('measure', 'lead_created', { type: 'customer_action' }, { opt_out: true });
+  } catch (e) {}
 });
 (function() {
   const googleAdsPhoneClickSendTo = ${JSON.stringify(googleAdsPhoneClickSendTo)};
@@ -981,6 +1014,7 @@ const normalizedSchemas = (Array.isArray(searchNormalizedSchemas)
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
     <meta name="robots" content={robots} />
+    {openAIAdsPixelBootstrap && <script is:inline set:html={openAIAdsPixelBootstrap} />}
 
     <!-- Canonical -->
     <link rel="canonical" href={canonical} />
