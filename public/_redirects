@@ -79,7 +79,6 @@
 /product/alfa-laval-mapx-207-mopx-207/ /alfa-laval-mopx-207-centrifuge/ 301
 /product/alfa-laval-whpx513-mopx213-mapx313/ /alfa-laval-whpx-513/ 301
 /product/automatic-pre-stainer-skid/ /alfa-laval-disc-centrifuge-accessories/ 301
-/product-category/*                 /disc-stack-centrifuge/ 301
 /alfa-laval-mopx205-all-stainless-steel-contact-centrifuge/ /alfa-laval-whpx-405/ 301
 /alfa-laval-whpx510-centrifuge/     /alfa-laval-whpx-510-centrifuge/ 301
 /alfa-laval-nx418-decanter-centrifuge-for-crude-oil/ /alfa-laval-nx-418-decanter-centrifuge/ 301
@@ -136,33 +135,23 @@
 # WordPress legacy URL patterns (added in launch prep)
 # ============================================================
 
-/*/feed                               /:splat/                      301
-/*/feed/                              /:splat/                      301
-
 # WordPress category archives - send to Knowledge Center
 /category                             /knowledge-center/            301
 /category/                            /knowledge-center/            301
-/category/*                           /knowledge-center/            301
 
 # WordPress tag archives - send to Knowledge Center
 /tag                                  /knowledge-center/            301
 /tag/                                 /knowledge-center/            301
-/tag/*                                /knowledge-center/            301
 
 # WordPress author archives - only Sanjay - send to the canonical author profile
 /author                               /authors/sanjay-prabhu/       301
 /author/                              /authors/sanjay-prabhu/       301
-/author/*                             /authors/sanjay-prabhu/       301
 /sanjay-prabhu                       /authors/sanjay-prabhu/       301
 /sanjay-prabhu/                      /authors/sanjay-prabhu/       301
 
 # WordPress search results - send to Knowledge Center
 /search                               /knowledge-center/            301
 /search/                              /knowledge-center/            301
-
-# WordPress trackback/pingback URLs (legacy comment system)
-/*/trackback                          /:splat/                      301
-/*/trackback/                         /:splat/                      301
 
 # WordPress sitemap variants (rank_math, yoast, default) - send to canonical
 /sitemap.xml                          /sitemap-index.xml            301
@@ -225,3 +214,20 @@
 /images/alfa-laval-btpx-205-biotech-centrifuge/BTPX-205-Bowl-Cross-Section.png /images/alfa-laval-btpx-205-disc-centrifuge/BTPX-205-Bowl-Cross-Section.png 301
 /images/industrial-centrifuge/BTPX-305-Biotech-Clarifier-300.webp /images/industrial-centrifuge/BTPX-305-Clarifier-300.webp 301
 /images/industrial-centrifuge/BTPX-305-Biotech-Clarifier-300.jpg /images/industrial-centrifuge/BTPX-305-Clarifier-300.jpg 301
+
+# ============================================================
+# Splat and placeholder rules go LAST (moved 2026-11-16).
+# Cloudflare Pages counts every rule after the first splat as dynamic and caps dynamic rules at 100,
+# so a splat early in the file silently dropped every rule beyond the 100th (the BTPX 205 and renamed picture redirects).
+# Keep all rules containing * or : below this line. Static rules above (limit 2000).
+# ============================================================
+
+# WordPress /product-category/ archives, feeds, category/tag/author archives, trackbacks
+/product-category/*                 /disc-stack-centrifuge/ 301
+/*/feed                               /:splat/                      301
+/*/feed/                              /:splat/                      301
+/category/*                           /knowledge-center/            301
+/tag/*                                /knowledge-center/            301
+/author/*                             /authors/sanjay-prabhu/       301
+/*/trackback                          /:splat/                      301
+/*/trackback/                         /:splat/                      301
