@@ -43,3 +43,28 @@ test('routes file sends everything except hashed assets through the function', a
   assert.deepEqual(routes.include, ['/*']);
   assert.deepEqual(routes.exclude, ['/_astro/*']);
 });
+
+test('stray /1000 and //1000 addresses redirect to the real page when it exists, otherwise fall through', async () => {
+  const pages = new Set(['/decanter-centrifuge/', '/tour/x/']);
+  const env = { ASSETS: { fetch: async (request) => new Response(null, { status: pages.has(new URL(request.url).pathname) ? 200 : 404 }) } };
+  const go = async (url, method = 'GET') => {
+    let passed = false;
+    const response = await onRequest({ request: new Request(url, { method }), env, next: async () => { passed = true; return new Response('x', { status: 404 }); } });
+    return { response, passed };
+  };
+  for (const path of ['/decanter-centrifuge/1000', '/decanter-centrifuge//1000', '/decanter-centrifuge/1000/', '/decanter-centrifuge///1000']) {
+    const { response, passed } = await go(`https://dolphincentrifuge.com${path}`);
+    assert.equal(response.status, 301, path);
+    assert.equal(response.headers.get('location'), 'https://dolphincentrifuge.com/decanter-centrifuge/', path);
+    assert.equal(passed, false);
+  }
+  const nested = await go('https://dolphincentrifuge.com/tour/x//1000');
+  assert.equal(nested.response.headers.get('location'), 'https://dolphincentrifuge.com/tour/x/');
+  for (const path of ['/no-such-page/1000', '/1000', '/decanter-centrifuge/10000', '/images/a-1000.webp']) {
+    const { response, passed } = await go(`https://dolphincentrifuge.com${path}`);
+    assert.equal(passed, true, path);
+    assert.equal(response.status, 404, path);
+  }
+  const post = await go('https://dolphincentrifuge.com/decanter-centrifuge/1000', 'POST');
+  assert.equal(post.passed, true);
+});
