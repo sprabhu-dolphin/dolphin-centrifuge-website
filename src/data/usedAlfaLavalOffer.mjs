@@ -162,7 +162,7 @@ export const usedOffer = {
   },
   services: {
     sampleTesting: `${SITE}/industrial-centrifuge-sample-testing/`,
-    responseTime: 'Inquiries answered within one business day; a full quote typically follows within 1 to 10 business days depending on configuration.',
+    responseTime: 'Inquiries answered within a few business days; a full quote typically follows within 1 to 10 business days depending on configuration.',
     shipping: 'Ships worldwide.',
     buyback: `${SITE}/industrial-centrifuge-buyback/`,
     sources: [CONTACT],

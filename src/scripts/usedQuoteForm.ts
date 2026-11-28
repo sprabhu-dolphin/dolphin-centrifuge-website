@@ -107,7 +107,7 @@ export async function submitUsedQuote(
     browser.dispatchEvent?.(new CustomEvent('dolphin:generate-lead', { detail: usedQuoteLeadDetail(input, channel, result) }));
     form.reset();
     delete form.dataset.agentPrepared;
-    const message = 'Received. An engineer will reply within one business day. This is a quote request, not an order.';
+    const message = 'Received. An engineer will reply within a few business days. This is a quote request, not an order.';
     showMessage(form, 'success', message);
     return { status: 'submitted', submitted: true, message };
   } catch {
