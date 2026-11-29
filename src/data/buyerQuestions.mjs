@@ -75,6 +75,15 @@ export const buyerQuestionPages = [
             "text": "The efficiency of a disc stack centrifuge is a factor in bowl speed. Therefore, as long as the centrifuge is operating at the design speed, the separation efficiency of the centrifuge is maintained. An adequately remanufactured disc stack centrifuge has the same separation efficiency as a new centrifuge."
           }
         ]
+      },
+      {
+        "heading": "How do I pay for an industrial centrifuge?",
+        "blocks": [
+          {
+            "type": "p",
+            "text": "Typically, most centrifuges that are built to order have a deposit, followed by a balance payment due before the tested equipment is picked up by the customer."
+          }
+        ]
       }
     ]
   },
