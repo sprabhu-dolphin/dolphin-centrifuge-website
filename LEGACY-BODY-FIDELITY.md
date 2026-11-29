@@ -2,6 +2,18 @@
 
 **Last updated:** 2026-04-19 by Sanjay / CoWork
 **Scope:** Body content of every `.astro` page migrated from the legacy WordPress site
+## STANDING OWNER RULES (2026-11-29, they override everything below)
+
+Sanjay's order, which every agent follows: "Take my words only. Do not let any AI created garbage slop be there." This file used to say the opposite for body text (paraphrase allowed, light rewording allowed). That is withdrawn.
+
+1. His body text is kept word for word: paragraphs, headings, lists, table cells, blockquotes, FAQ questions and FAQ answers. No paraphrase, no "light rewording", no merging or splitting of sentences, no modernised units, no corrected typos. If a layout needs a paragraph split, split only at a sentence boundary and change no word.
+2. Nothing is added: no claim, number, promise, FAQ item, summary or answer box, "Key Benefits" or "Why Choose Us" block, sales line, call to action in body copy, testimonial, or schema text that his old site (LW.xml, legacy-content) does not have. New text comes only from his dictation or from a recorded owner ruling (the "Settled" entries in the vault note "Website Consistency - Questions for Sanjay", or a commit message that says "owner").
+3. Standing liability rules: Dolphin gives no guarantee of any sort except the 6-month mechanical warranty (12-month optional), worded only "6-month mechanical warranty, per the Guarantee of Warranty attached to the proposal"; the site describes no warranty coverage or exclusions. The word "certified" (and certification, certificate) is not used about Dolphin equipment. Hazardous areas are mentioned only through the line "Centrifuges for hazardous areas. Please read more on this page." linking to /explosion-proof-centrifuge/; never Class I, Division, C1D1, C1D2, ATEX, IECEx or "explosion-proof configuration" availability for a Dolphin model. No food, sanitary or human-consumption claims. No sales to ships or vessels (offshore oil and gas platforms are not ships). No payback, ROI or savings promises, no results stated as fact, no free-work offers, no time or availability promises, no 24/7 or unattended promises, no invented customer voices.
+4. Before removing or changing any sentence, compare it with LW.xml and legacy-content (ignoring Class 1 / Class I, Div / Division, hyphens, dashes, entities, case). If the sentence is his, it stays.
+5. If anything below conflicts with these rules, these rules win.
+
+---
+
 **Authority:** This document is the source of truth for BODY content fidelity. It supersedes the body-related rows in the "GOLDEN RULE: LEGACY CONTENT ALWAYS WINS" table inside `SEO-AND-STANDARDS.md`.
 
 > **Pair this file with:**
@@ -29,7 +41,7 @@ This file does NOT govern:
 - Canonical URL and slug - verbatim, see SEO-AND-STANDARDS.md
 - Image captions - verbatim, see SEO-AND-STANDARDS.md
 
-The SEO-sensitive fields above stay verbatim because any change risks search ranking loss. Body content has a looser standard because rigid character-for-character copying tends to produce AI-stiff prose that readers (and Google) recognize as non-human.
+The SEO-sensitive fields above stay verbatim because any change risks search ranking loss. Body content is kept word for word as well (see the standing owner rules above).
 
 ---
 
@@ -41,15 +53,15 @@ For every element below in `LW.xml` for this slug, a corresponding element must 
 
 | Legacy element | Must appear on astro | Exact wording required? |
 |---|---|---|
-| Paragraph | Yes | No - paraphrase and light edits allowed |
-| Section heading (`<h2>`/`<h3>`/`<h4>`) | Yes | No - reasonable wording variations allowed |
-| Bullet list | Yes (every bullet) | No - per-bullet paraphrase OK |
-| Numbered list | Yes (every item, same order) | No - per-item paraphrase OK |
+| Paragraph | Yes | YES - word for word |
+| Section heading (`<h2>`/`<h3>`/`<h4>`) | Yes | YES - word for word |
+| Bullet list | Yes (every bullet) | YES - word for word |
+| Numbered list | Yes (every item, same order) | YES - word for word |
 | Table | Yes (every row, every data cell) | **YES for data cells** - see Rule 1a |
 | Image reference | Yes (every image) | Filename verbatim - see SEO-AND-STANDARDS.md |
-| Blockquote | Yes | No - minor paraphrase OK |
-| FAQ question | Yes (if legacy has one) | No - paraphrase OK |
-| FAQ answer | Yes (if legacy has one) | No - paraphrase OK |
+| Blockquote | Yes | YES - word for word |
+| FAQ question | Yes (if legacy has one) | YES - word for word |
+| FAQ answer | Yes (if legacy has one) | YES - word for word |
 
 **Coverage miss = P0 fix.** Any legacy paragraph, heading, list item, or table row missing from the astro page is a content deletion. Auditor flags it as P0.
 
@@ -122,9 +134,9 @@ For every paragraph, bullet, callout, FAQ entry, or major heading on the astro p
 These are acceptable edits, because they preserve meaning without adding new information:
 
 1. **Paragraph splitting.** A 300-word wall-of-text legacy paragraph may be split into two or three paragraphs at natural sentence boundaries.
-2. **Paragraph merging.** Two short legacy paragraphs covering the same sub-point may be merged into one.
-3. **Light rewording.** Active voice swapped for passive, synonym substitution for clarity, removing stuttered phrasing. But: the factual content, the technical claims, and the meaning must be identical.
-4. **Reformatting into lists.** A legacy paragraph that reads "The unit features X, Y, and Z, and also includes A and B" may be reformatted as a bullet list of the same items.
+2. **Paragraph merging is not allowed.** Do not merge his paragraphs.
+3. **No rewording.** No synonym swaps, no active/passive changes, no tidying of phrasing. His words stay.
+4. **Reformatting into lists.** A legacy paragraph that reads "The unit features X, Y, and Z, and also includes A and B" may be reformatted as a bullet list of the same items only if every word is kept in order.
 5. **Heading level changes** when the legacy structure is deeply nested and the astro layout benefits from flattening (e.g., `<h4>` -> `<h3>`). Coverage and order must still be preserved.
 6. **Preserving legacy typos and quirks.** Do NOT auto-correct spelling, grammar, or punctuation errors in the legacy text. These are deliberate human-writing signals. The auditor will NOT flag them.
 7. **Preserving Sanjay's voice.** Legacy pages often have a direct, engineer-to-engineer tone. Keep it. Do not "professionalize" it.
@@ -169,7 +181,7 @@ The previous migration agent fabricated FAQ sections for pages that had none in 
 
 - FAQ section exists on astro **if and only if** the legacy page has visible FAQ content: a real FAQ heading or section plus at least one visible Q/A pair in `LW.xml` or another verified legacy source used for that page.
 - If legacy has no FAQ: astro has no FAQ section, no `FAQPage` schema, no hidden `itemprop="mainEntity"` blocks.
-- If legacy has an FAQ: every Q and every A must appear on astro (coverage rule). Paraphrase is OK; invention is not.
+- If legacy has an FAQ: every Q and every A must appear on astro (coverage rule). His questions and answers stay word for word; no paraphrase, no invention.
 - If the `<rankmath>` field in `LW.xml` shows an error about a missing FAQ schema: that is NOT a permission to fabricate one. Flag to Sanjay.
 - A RankMath marker, shortcode, schema hint, or legacy `## FAQ` heading by itself is **not** enough. The FAQ must still have real visible legacy Q/A content.
 
@@ -214,7 +226,7 @@ When Opus (the auditor) runs on a slug, this file drives the `body_score` (weigh
 - Subtract 10 per P0 coverage miss
 - Subtract 15 per P0 contamination hit
 - Subtract 20 per P0 red-list violation
-- Subtract 2 per P1 (minor coverage drift, awkward paraphrase, etc.)
+- Subtract 2 per P1 (minor coverage drift, any paraphrase, etc.)
 - Floor at 0
 
 **Pass gate:** `body_score >= 90` is required for the page to PASS the overall audit.
@@ -223,4 +235,4 @@ When Opus (the auditor) runs on a slug, this file drives the `body_score` (weigh
 
 ## Summary in one sentence
 
-Every word that was in the legacy page should be on the astro page (paraphrased is OK), and no word that wasn't in the legacy page should be on the astro page (zero AI invention).
+Every word that was in the legacy page should be on the astro page, word for word, and no word that wasn't in the legacy page should be on the astro page (zero AI invention).

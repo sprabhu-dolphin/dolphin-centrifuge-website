@@ -1,5 +1,8 @@
 # Dolphin AEO/GEO Operating Plan
 
+> **Owner order 2026-11-29 (overrides the rest of this file):** no new visible text is added to any page. Answer capsules, summaries, FAQ items and other agent-written copy are suspended; schema-only and file-level work (llms.txt, robots.txt, structured data from facts already on the page) may continue. See `LEGACY-BODY-FIDELITY.md`, "STANDING OWNER RULES".
+
+
 ## Purpose
 
 This plan controls the AEO/GEO optimization phase for the Dolphin Centrifuge Astro website.

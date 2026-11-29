@@ -45,3 +45,6 @@ Quick line: Gmail goes through `gmail-helper.mjs`, never through the Codex Deskt
    Sanjay's explicit approval.
 5. `gmail-helper.mjs` changes only through its own dedicated commits, never inside website content merges.
 
+## Content rules (owner order 2026-11-29, binding on every agent)
+
+The full text is in `LEGACY-BODY-FIDELITY.md` ("STANDING OWNER RULES"). In short: his body text is kept word for word, no paraphrase; nothing is added that his old site (LW.xml, legacy-content) or a recorded owner ruling does not have; no guarantee of any sort except the 6-month mechanical warranty ("6-month mechanical warranty, per the Guarantee of Warranty attached to the proposal"); the word "certified" is not used; hazardous areas only through the line "Centrifuges for hazardous areas. Please read more on this page."; no food claims; no ships; no payback, savings or result promises; no free-work, time, availability or 24/7 promises. Check a sentence against his old text before removing it.
