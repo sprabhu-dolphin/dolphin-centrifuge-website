@@ -40,13 +40,14 @@ test('partial registration failures recover without duplicate registrations', as
     if (tool.name === 'get_centrifuge_capacity' && n === 1) throw Error('temporary failure');
   });
   assert.equal(await h.context.runtime.registerDolphinWebMcpTools(), true);
-  assert.equal(h.tools.size, 11);
+  assert.equal(h.tools.size, 12);
   assert.ok(h.tools.has('find_used_alfa_laval_centrifuges'));
   assert.ok(h.tools.has('find_alfa_laval_centrifuges_in_stock'));
   assert.ok(h.tools.has('list_alfa_laval_published_documents'));
   assert.ok(h.tools.has('get_alfa_laval_published_figures'));
   assert.ok(h.tools.has('get_machine_datasheet'));
   assert.ok(h.tools.has('list_machines'));
+  assert.ok(h.tools.has('get_buyer_question_answer'));
   assert.ok(!h.tools.has('prepare_used_alfa_laval_quote'), 'quote tool registers only on the page with the quote form');
   assert.equal(attempts.get('get_centrifuge_capacity'), 2);
   assert.equal(attempts.get('find_centrifuge_models'), 1);
@@ -346,7 +347,7 @@ test('quote tool exists only with the form, fills every visible field and never 
   const page = fakeQuotePage({token: 'turnstile-token'});
   const h = await harness(undefined, page.fetcher, page.documentExtras, page.globals);
   const quote = h.tools.get('prepare_used_alfa_laval_quote');
-  assert.equal(h.tools.size, 12);
+  assert.equal(h.tools.size, 13);
   assert.ok(!h.tools.has('request_used_alfa_laval_quote'));
   assert.equal(quote.annotations.consequentialHint, false);
   assert.equal(quote.annotations.readOnlyHint, false);

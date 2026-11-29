@@ -160,7 +160,7 @@ test('descriptions say what the tools are for and are not', () => {
 
 test('Worker registers both tools read-only and the page registers the same names; answers match', async () => {
   const workerSource = await readFile('workers/dolphin-mcp/src/index.js', 'utf8');
-  assert.equal((workerSource.match(/server\.registerTool\(/g) ?? []).length, 9, '/mcp has nine tools');
+  assert.equal((workerSource.match(/server\.registerTool\(/g) ?? []).length, 10, '/mcp has ten tools');
   assert.match(workerSource, /registerTool\(GET_DATASHEET_TOOL[\s\S]*?description: GET_DATASHEET_DESCRIPTION[\s\S]*?annotations: READ_ONLY/);
   assert.match(workerSource, /registerTool\(LIST_MACHINES_TOOL[\s\S]*?description: LIST_MACHINES_DESCRIPTION[\s\S]*?annotations: READ_ONLY/);
   for (const name of ['get_centrifuge_specs', 'list_centrifuge_models', 'check_dolphin_stock', 'size_centrifuge', 'request_quote']) {

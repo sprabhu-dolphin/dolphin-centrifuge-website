@@ -32,6 +32,7 @@ const WEBMCP_TOOL_NAMES = [
   'get_alfa_laval_published_figures',
   'get_machine_datasheet',
   'list_machines',
+  'get_buyer_question_answer',
 ];
 
 function allCapacities() {

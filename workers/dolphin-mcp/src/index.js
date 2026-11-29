@@ -19,6 +19,7 @@ import {
 import {
   GET_FIGURES_DESCRIPTION, GET_FIGURES_TOOL, LIST_DOCUMENTS_DESCRIPTION, LIST_DOCUMENTS_TOOL,
 } from '../../../src/lib/alfaLavalPublishedData.mjs';
+import { BUYER_ANSWER_DESCRIPTION, BUYER_ANSWER_TOOL, buildBuyerQuestionsRecord, getBuyerAnswers } from '../../../src/lib/buyerQuestions.mjs';
 
 const VERSION = '1.0.0';
 const ENDPOINT = `${SITE}/mcp`;
@@ -116,6 +117,17 @@ function buildServer(env, request) {
     },
     annotations: READ_ONLY,
   }, async (args) => json(listMachinesTool(args)));
+
+  const buyerQuestions = buildBuyerQuestionsRecord();
+  server.registerTool(BUYER_ANSWER_TOOL, {
+    title: "Get Dolphin's answer to a buyer question",
+    description: BUYER_ANSWER_DESCRIPTION,
+    inputSchema: {
+      question: z.string().max(200).optional().describe(`The buyer's question or a topic, such as "how much does an industrial centrifuge cost", "warranty", "230 volts" or "how loud".`),
+      page: z.string().max(200).optional().describe("Optional page address or part of it, such as '/industrial-centrifuge-power-and-voltage/'. Alone, it lists that page's questions."),
+    },
+    annotations: READ_ONLY,
+  }, async (args) => json(getBuyerAnswers(buyerQuestions, args)));
 
   server.registerTool('request_quote', {
     title: 'Request a quote from Dolphin',

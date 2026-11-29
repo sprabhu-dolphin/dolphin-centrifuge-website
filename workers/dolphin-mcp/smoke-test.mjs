@@ -25,6 +25,7 @@ const calls = [
   ['get_machine_datasheet', { model: 'MOPX' }],
   ['get_machine_datasheet', { model: 'MOPX 999' }],
   ['list_machines', { type: 'manual-clean' }],
+  ['get_buyer_question_answer', { question: 'how much does an industrial centrifuge cost' }],
 ];
 for (const [name, args] of calls) {
   const res = await client.callTool({ name, arguments: args });

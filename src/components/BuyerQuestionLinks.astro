@@ -1,0 +1,20 @@
+---
+// Plain links to the seven buyer-question pages; the link text is each page's title and nothing else.
+import { buyerQuestionPages } from '../data/buyerQuestions.mjs';
+
+const { contained = false } = Astro.props;
+---
+
+{contained ? (
+  <section class="py-8 bg-white">
+    <div class="container-dolphin">
+      <ul class="list-none pl-0 space-y-2">
+        {buyerQuestionPages.map((page) => <li><a href={page.path} class="text-navy underline hover:text-gold">{page.title}</a></li>)}
+      </ul>
+    </div>
+  </section>
+) : (
+  <ul class="list-none pl-0 space-y-2 my-8">
+    {buyerQuestionPages.map((page) => <li><a href={page.path} class="text-navy underline hover:text-gold">{page.title}</a></li>)}
+  </ul>
+)}

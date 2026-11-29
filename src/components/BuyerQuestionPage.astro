@@ -1,0 +1,45 @@
+---
+// One plain buyer-question page, built only from src/data/buyerQuestions.mjs: the title, then each
+// question as an h2 followed at once by its sentences. Nothing else is added to the body.
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { faqJsonLd, pageDescription, pageUrl, sectionAnchor } from '../lib/buyerQuestions.mjs';
+
+const { page } = Astro.props;
+---
+
+<BaseLayout
+  title={page.title}
+  description={pageDescription(page)}
+  canonicalUrl={pageUrl(page)}
+  jsonLd={faqJsonLd(page)}
+  disableTitleSuffix={true}
+>
+  <div class="container-dolphin py-10 md:py-14">
+    <div class="max-w-3xl mx-auto">
+      <h1 class="text-3xl md:text-4xl font-bold text-navy leading-tight mb-8">{page.title}</h1>
+      {page.sections.map((section) => (
+        <section class="mb-8">
+          <h2 id={sectionAnchor(section)} class="text-xl md:text-2xl font-bold text-navy mb-3">{section.heading}</h2>
+          {section.blocks.map((block) => block.type === 'table' ? (
+            <div class="overflow-x-auto mb-3">
+              <table class="w-full text-left border-collapse">
+                <tbody>
+                  {block.rows.map((row) => (
+                    <tr class="border-b border-gray-200">
+                      {row.map((cell) => <td class="px-3 py-2 text-text align-top">{cell}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="text-text leading-relaxed mb-3">{block.text}</p>
+          ))}
+        </section>
+      ))}
+      {page.closing && (
+        <p class="text-text leading-relaxed"><a href={page.closing.href} class="text-navy underline hover:text-gold">{page.closing.text}</a></p>
+      )}
+    </div>
+  </div>
+</BaseLayout>
