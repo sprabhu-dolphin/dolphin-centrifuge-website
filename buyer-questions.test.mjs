@@ -32,10 +32,10 @@ const plain = (html) => decode(html.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' '
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
 const allText = () => buyerQuestionPages.flatMap((page) => [page.title, ...page.sections.flatMap((s) => [s.heading, sectionText(s)]), page.closing?.text ?? '']).join('\n');
 
-test('the list holds the seven addresses, 38 headings and one closing line', () => {
+test('the list holds the seven addresses, 39 headings and one closing line', () => {
   assert.deepEqual(buyerQuestionPages.map((p) => p.path), PATHS);
-  assert.equal(buyerQuestionPages.reduce((n, p) => n + p.sections.length, 0), 38);
-  assert.deepEqual(buyerQuestionPages.map((p) => p.sections.length), [9, 5, 6, 4, 4, 4, 6]);
+  assert.equal(buyerQuestionPages.reduce((n, p) => n + p.sections.length, 0), 39);
+  assert.deepEqual(buyerQuestionPages.map((p) => p.sections.length), [9, 5, 7, 4, 4, 4, 6]);
   for (const page of buyerQuestionPages) {
     assert.ok(page.title);
     assert.ok(page.sections.every((s) => s.heading && s.blocks.length));

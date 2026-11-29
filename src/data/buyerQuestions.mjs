@@ -238,6 +238,15 @@ export const buyerQuestionPages = [
         ]
       },
       {
+        "heading": "How often does the bowl of an industrial centrifuge need to be serviced?",
+        "blocks": [
+          {
+            "type": "p",
+            "text": "The specific centrifuge application defines the service interval of this minor bowl service. In other words, processing benign fluids such as lubricating oil could have a period of 3-6 months between minor bowl service. The processing of aggressive chemicals or fluids with abrasive solids requires the bowl service to be performed every 2-3 weeks or sooner."
+          }
+        ]
+      },
+      {
         "heading": "Where do I buy replacement parts for an industrial centrifuge?",
         "blocks": [
           {
