@@ -97,7 +97,7 @@ async function findUsed(input: JsonObject, context: Context | undefined, deps: D
     `${String(a.item).split(/ \(|, /)[0]} ${String(a.from).replace(/^starts around (the )?/, 'from ').replace(/, EXW .*$/, '')}`);
   return result('ok', {
     seller: `${offer.seller.name}, ${offer.seller.telephone}. ${offer.seller.independence.split('. ')[0]}.`,
-    offer: `${offer.warranty.summary.split(' covering')[0]}. ${offer.inventory.statement.split(' at ')[0]}. Remanufactured, never sold as is. Availability and price confirmed per quote.`,
+    offer: `${offer.warranty.summary.split('. ')[0]}. ${offer.inventory.statement.split(' at ')[0]}. Remanufactured, never sold as is. Availability and price confirmed per quote.`,
     price: `${anchors.join('; ')}.`,
     families: families.slice(offset, offset + PAGE_SIZE).map((family: JsonObject) => ({
       key: family.key, type: family.type,
@@ -115,7 +115,7 @@ export function usedEquipmentWebMcpTools(deps: Deps) {
   const tools: JsonObject[] = [{
     name: 'find_used_alfa_laval_centrifuges',
     title: 'Find used Alfa Laval centrifuges',
-    description: 'List the used (remanufactured) Alfa Laval centrifuge families Dolphin Centrifuge sells, filtered by application, family or cleaning type, with models, warranty, stock statement and published price anchors. sources links the full offer data. Add fluid, requiredFlow and flowUnit for a documented OEM flow shortlist. Three families per page.',
+    description: 'List the used (remanufactured) Alfa Laval centrifuge families Dolphin Centrifuge sells, filtered by application, family or cleaning type, with models, 6-month mechanical warranty, stock statement and published price anchors. sources links the full offer data. Add fluid, requiredFlow and flowUnit for a documented OEM flow shortlist. Three families per page.',
     inputSchema: {
       type: 'object', additionalProperties: false, properties: {
         offset: { type: 'integer', minimum: 0, description: 'Result offset; use page.nextOffset for more families. Defaults to 0.' },
