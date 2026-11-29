@@ -155,7 +155,7 @@ export const usedOffer = {
     anchors: [
       { item: 'Smallest manual-clean skid (Alfa Laval MAB 103, Dolphin DMB-004), with controls and pumps', from: 'starts around the mid $30Ks', source: `${SITE}/diesel-centrifuge/` },
       { item: 'Complete plug-and-play self-cleaning module', from: 'starts in the low $40Ks, EXW Warren MI', source: `${SITE}/waste-oil-centrifuge/` },
-      { item: 'Decanter system', from: 'starts in the mid to upper $40Ks, EXW Warren MI', source: `${SITE}/used-alfa-laval-centrifuges-for-sale/` },
+      { item: 'Standalone reconditioned decanter with a loose control panel', from: 'starts in the mid to upper $40Ks, EXW Warren MI', source: `${SITE}/used-alfa-laval-centrifuges-for-sale/` },
       { item: 'System with full stainless steel wetted parts', from: 'starts around the mid $60Ks, EXW Warren MI', source: `${SITE}/wastewater-centrifuge/` },
     ],
   },
