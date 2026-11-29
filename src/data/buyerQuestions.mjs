@@ -146,6 +146,15 @@ export const buyerQuestionPages = [
             "text": "Dolphin Centrifuge also provides on-site centrifuge service options as part of a PM schedule or on an as-needed basis."
           }
         ]
+      },
+      {
+        "heading": "Who arranges shipping for an industrial centrifuge, and who pays for it?",
+        "blocks": [
+          {
+            "type": "p",
+            "text": "EXW Dolphin manufacturing facility, Warren, Michigan. Freight and taxes are excluded. Buyer will pay all freight costs."
+          }
+        ]
       }
     ]
   },
