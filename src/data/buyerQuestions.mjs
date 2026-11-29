@@ -77,6 +77,24 @@ export const buyerQuestionPages = [
         ]
       },
       {
+        "heading": "What should I ask a seller before I buy a used industrial centrifuge?",
+        "blocks": [
+          {
+            "type": "p",
+            "text": "Ideally, the seller should have the centrifuge on offer physically inspected and available for the prospective buyer's inspection before purchase. What kind of warranty do you offer? Can we see your warranty statement?"
+          }
+        ]
+      },
+      {
+        "heading": "What was done to a reconditioned industrial centrifuge before it was sold?",
+        "blocks": [
+          {
+            "type": "p",
+            "text": "Our remanufacturing process starts with the base from sandblasting, double-coating, replacing all consumable parts and bearings regardless of their condition, stand-alone centrifuge testing, and complete system testing. A used centrifuge is remanufactured from scratch following the OEM rebuild process."
+          }
+        ]
+      },
+      {
         "heading": "How do I pay for an industrial centrifuge?",
         "blocks": [
           {
