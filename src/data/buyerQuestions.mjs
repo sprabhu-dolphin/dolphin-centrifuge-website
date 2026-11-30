@@ -173,6 +173,15 @@ export const buyerQuestionPages = [
             "text": "EXW Dolphin manufacturing facility, Warren, Michigan. Freight and taxes are excluded. Buyer will pay all freight costs."
           }
         ]
+      },
+      {
+        "heading": "Can I rent an industrial centrifuge to try it before I buy?",
+        "blocks": [
+          {
+            "type": "p",
+            "text": "We have a couple of rental centrifuges, but they are very specific, for very common applications like crude oil or tank bottoms. Typically, we don't have rental centrifuges, because for most applications we have to custom build the centrifuge, and it is not financially viable to build them for short rental periods. So most of the centrifuges we have are for purchase only."
+          }
+        ]
       }
     ]
   },
