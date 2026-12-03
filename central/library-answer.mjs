@@ -23,8 +23,19 @@ const norm=s=>String(s).replace(/\s+/g,'');
 export function unsupportedNumbers(text,evidence){const pool=norm(evidence.map(e=>e.text+' '+e.title).join(' '));return [...new Set(String(text).match(NUMBER)||[])].filter(n=>!pool.includes(n));}
 export function machineTerms(question){return String(question).replace(/\b([a-z]{2,5})[\s-]?(\d{3,4})\b/gi,'$1 $2');}
 
+// The model's JSON is repaired field by field to the schema (missing -> empty, unknown coverage -> partly, extra keys
+// dropped), so one odd field never loses a safety answer. Content checks below still run on the repaired answer.
+export function coerce(v,s){
+ if(s.type==='object'){const src=v&&typeof v==='object'&&!Array.isArray(v)?v:{};return Object.fromEntries(Object.entries(s.properties).map(([k,p])=>[k,coerce(src[k],p)]));}
+ if(s.type==='array')return Array.isArray(v)?v.map(x=>coerce(x,s.items)):[];
+ if(s.type==='boolean')return v===true;
+ const t=typeof v==='string'?v:v==null?'':String(v);
+ return s.enum&&!s.enum.includes(t)?(s.enum.includes('partly')?'partly':s.enum[0]):t;
+}
 function packet(d){return {id:d.id,title:d.title,section:d.heading,kind:d.kind,text:d.text};}
-function schemaFor(evidence){const ids={type:'string',enum:evidence.map(e=>e.id)};return object({answer:string,coverage:{type:'string',enum:['covered','partly','not-covered']},modelNote:string,safety:strings,partNumbers:{type:'array',items:object({part:string,number:string,sourceId:ids})},followUpQuestions:strings,sourceIds:{type:'array',items:ids}});}
+// Source IDs are plain strings here: the API does not enforce an enum inside nested items, so one stray ID used to
+// fail the whole answer (MODEL_INVALID_OUTPUT). Unknown IDs are dropped in code instead (finish() and the part filter).
+function schemaFor(){const ids=string;return object({answer:string,coverage:{type:'string',enum:['covered','partly','not-covered']},modelNote:string,safety:strings,partNumbers:{type:'array',items:object({part:string,number:string,sourceId:ids})},followUpQuestions:strings,sourceIds:{type:'array',items:ids}});}
 
 async function candidates(knowledge,question,context){
  const q=machineTerms(question),both=machineTerms(question+' '+context.slice(-3000));
@@ -39,7 +50,8 @@ export async function answerLibraryQuestion({question,context='',history=[]},{kn
  const first=await candidates(knowledge,question,context);
  const empty={answer:'The manual notes in Central do not cover this. Add the machine model and what you see, or check the machine\'s own instruction manual.',coverage:'not-covered',modelNote:'',safety:[],partNumbers:[],followUpQuestions:[],sourceIds:[]};
  if(!first.length)return finish(empty,[],false,[],knowledge);
- const plan=await modelCall({schema:plannerSchema,prompt:plannerPrompt,input:{question,context,history:safeHistory,candidates:first.map(d=>({...packet(d),text:d.text.slice(0,1200)}))},signal});
+ const ask=async(schema,prompt,input)=>coerce(await modelCall({schema,prompt,input,signal,lenient:true}),schema);
+ const plan=await ask(plannerSchema,plannerPrompt,{question,context,history:safeHistory,candidates:first.map(d=>({...packet(d),text:d.text.slice(0,1200)}))});
  const byId=new Map(first.map(d=>[d.id,d]));
  const chosen=plan.selectedIds.map(id=>byId.get(id)).filter(Boolean).slice(0,12);
  const extra=(await Promise.all(plan.additionalSearches.slice(0,3).map(s=>knowledge.search(machineTerms(s),{limit:4,kind:'manual'})))).flat();
@@ -47,17 +59,19 @@ export async function answerLibraryQuestion({question,context='',history=[]},{kn
  await onProgress('Writing the answer');
  const input={question,context,history:safeHistory,machine:plan.machine,symptom:plan.symptom,evidence:evidence.map(packet)};
  const schema=schemaFor(evidence);
- let answer=await modelCall({schema,prompt:answerPrompt,input,signal});
+ let answer=await ask(schema,answerPrompt,input);
  await onProgress('Checking the answer against the manuals');
  const bad=unsupportedNumbers(answer.answer+' '+answer.partNumbers.map(p=>p.number).join(' '),evidence);
- const check=await modelCall({schema:object({needsCorrection:{type:'boolean'},issues:strings}),prompt:checkPrompt,input:{...input,answer},signal});
+ const check=await ask(object({needsCorrection:{type:'boolean'},issues:strings}),checkPrompt,{...input,answer});
  const issues=[...(check.needsCorrection?check.issues:[]),...bad.map(n=>`Part number ${n} is not in the evidence; remove it.`)];
  let corrected=false;
  if(issues.length){
   await onProgress('Correcting the answer');
-  answer=await modelCall({schema,prompt:answerPrompt+'\nCorrect the identified concrete problems. Do not add anything the evidence cannot support.',input:{...input,previousAnswer:answer,issues},signal});
+  const fixed=await ask(schema,answerPrompt+'\nCorrect the identified concrete problems. Do not add anything the evidence cannot support.',{...input,previousAnswer:answer,issues});
+  if(fixed.answer.trim())answer=fixed;
   corrected=true;
  }
+ if(!answer.answer.trim())Object.assign(answer,{answer:'Central could not write an answer from the manual notes for this question. Check the machine\'s own instruction manual, or ask Sanjay.',coverage:'not-covered'});
  // Final guard: a part number must sit in the source it is credited to; anything else is dropped or flagged, never shown as fact.
  const byEvidence=new Map(evidence.map(e=>[e.id,norm(e.text)]));
  answer.partNumbers=answer.partNumbers.filter(p=>byEvidence.get(p.sourceId)?.includes(norm(p.number)));
@@ -66,6 +80,7 @@ export async function answerLibraryQuestion({question,context='',history=[]},{kn
 }
 
 function finish(answer,evidence,corrected,warnings,knowledge,machine=''){
+ const known=new Set(evidence.map(d=>d.id));answer.sourceIds=answer.sourceIds.filter(id=>known.has(id));
  const cited=new Set([...answer.sourceIds,...answer.partNumbers.map(p=>p.sourceId)]);
  const sources=evidence.filter(d=>cited.has(d.id)).map(d=>({id:d.id,title:d.title,section:d.heading,kind:d.kind,date:d.date,url:String(d.url||'').startsWith('https://')?d.url:null,excerpt:d.text.slice(0,1800)}));
  return {mode:'library',machine,customerAnswer:answer.answer,answer:answer.answer,coverage:answer.coverage,modelNote:answer.modelNote,safety:answer.safety.slice(0,6),partNumbers:answer.partNumbers.slice(0,15),followUpQuestions:answer.followUpQuestions.slice(0,3),sourceIds:answer.sourceIds,warnings,sources,knowledge:knowledge.info,checkedAt:new Date().toISOString(),corrected};

@@ -46,3 +46,10 @@ test('library origin: CORS preflight, bearer login, only question routes',async(
  const ask=await call('/central/api/ask',{method:'POST',headers:auth,body:JSON.stringify({question:'MOPX noise',mode:'library'})});assert.equal(ask.status,202);assert.equal(rows.get('ask').mode,'library');
  const other=await worker.fetch(new Request('https://w.example/central/api/login',{method:'POST',headers:{origin:'http://evil.example'},body:'{}'}),env);assert.equal(other.status,403);assert.equal(other.headers.get('access-control-allow-origin'),null);
 });
+
+test('library mode repairs an odd model answer instead of failing it (missing field, extra key, unknown coverage)',async()=>{
+ const odd={answer:'Do not open the hood until the bowl has stopped.',coverage:'definitely',safety:['a','b','c','d','e','f','g'],partNumbers:[],followUpQuestions:[],sourceIds:['n1','not-a-source'],extra:'x'};
+ const m=modelWith([odd]);
+ const r=await answerQuestion({question:'MOPX 207 open hood while coasting?',mode:'library'},{knowledge,modelCall:m.call});
+ assert.equal(r.coverage,'partly');assert.equal(r.modelNote,'');assert.equal(r.safety.length,6);assert.deepEqual(r.sourceIds,['n1']);assert.equal(r.extra,undefined);
+});
