@@ -23,3 +23,7 @@ The old local agent remains as a compatibility owner console until retired. In c
 ## Deploy and verify
 
 Run the website build and Central tests, then the Worker dry run with workers/central/wrangler.jsonc. The Worker requires the existing authentication secrets plus ANTHROPIC_API_KEY, the two explicitly named D1 bindings, CLOUD_ENABLED=true, and CENTRAL_MODEL. Deploy the Worker only after a verified active knowledge release exists. Publish the website through master and verify the exact source commit. Confirm unauthorized requests are rejected, a signed-in real answer completes with hosting=cloud, and it still completes with the local engine stopped.
+
+## Library Central (Ask Central in the Drawing Catalog)
+
+The Drawing Catalog page has an "Ask Central" panel for staff maintenance questions. It uses this same Worker, queue, knowledge release and model: `ask` with `mode: "library"` runs `central/library-answer.mjs` (manual notes first, machine-model discipline, safety cautions, an honest "not covered", internal part numbers shown only when the cited note holds them; numbers of part-number shape that are in no note are flagged). The library's LAN origins (`LIBRARY_ORIGINS` in `workers/central/index.mjs`) call the Worker directly with CORS; their login returns the same signed twelve-hour session as a bearer token instead of a cookie, and they reach only the login, session, health, ask, result and feedback routes (not inquiries). The panel code lives in the catalog pipeline (`work\ask-central.js`).

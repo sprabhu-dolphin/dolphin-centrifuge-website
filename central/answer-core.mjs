@@ -2,6 +2,7 @@
 import {replyGuidance} from './reply-guidance.mjs';
 import {object,string,strings} from './schema.mjs';
 import {technicalEvidence} from './technical-evidence.mjs';
+import {answerLibraryQuestion} from './library-answer.mjs';
 
 const performanceLimits=`A published application flow is a reference rating under its stated conditions, not proof of customer performance or spare capacity for contamination. When temperature/viscosity, solids loading or required outlet quality are unknown, describe equipment as a candidate pending those facts. Never say unknown contamination cannot change model selection. Prioritize missing process conditions over secondary electrical or installation details. A generic micron claim or another customer's heavy-water-slug experience is not a guaranteed cut size or water-handling capacity for this unit. Do not infer a pump arrangement: a mechanically driven integral pump can affect the centrifuge motor requirement, while a separately driven feed pump adds its own load. State a horsepower only for its explicitly documented base machine/package and pump configuration; do not assign a generic package drive rating to an unresolved pump-equipped or pump-free variant. Otherwise leave the number out and specify what must be confirmed. Keep the customer answer within 300 words and reserve detail about missing records for staffNote.`;
 
@@ -18,7 +19,8 @@ Ask at most three short, prioritized questions only when their answers change th
 
 function sourcePacket(d){return {id:d.id,title:d.title,section:d.heading,kind:d.kind,date:d.date,text:d.text};}
 function answerSchema(evidence){return object({customerAnswer:string,followUpQuestions:{type:'array',items:string,maxItems:3},staffNote:string,needsStaffFollowUp:{type:'boolean'},sourceIds:{type:'array',items:{type:'string',enum:evidence.map(e=>e.id)}},coverage:{type:'array',items:object({need:string,result:string})}});}
-export async function answerQuestion({question,context='',history=[]},{knowledge,modelCall,onProgress=()=>{},signal}={}){
+export async function answerQuestion({question,context='',history=[],mode},{knowledge,modelCall,onProgress=()=>{},signal}={}){
+ if(mode==='library')return answerLibraryQuestion({question,context,history},{knowledge,modelCall,onProgress,signal});
  if(typeof question!=='string'||!question.trim()||question.length>6000)throw new Error('Enter a question of up to 6,000 characters.');
  if(typeof context!=='string'||context.length>18000)throw new Error('Keep the customer context under 18,000 characters.');
  const safeHistory=history.slice(-6).map(x=>({question:String(x.question||'').slice(0,3000),answer:String(x.answer||'').slice(0,5000)}));

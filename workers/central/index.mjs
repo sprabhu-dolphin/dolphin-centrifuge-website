@@ -19,10 +19,26 @@ export async function readSession(token,secret,now=Date.now()){
 }
 const cookie=t=>`central_session=${t}; Path=/central; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_SECONDS}`;
 async function body(request,max=50000){const text=await request.text();if(text.length>max)throw new Error('The question or context is too long.');return JSON.parse(text||'{}');}
+// The Drawing Catalog library pages (NAS web server and the Opener desk) ask Central from their own LAN origin with a
+// bearer session from the same staff login; only the library's question routes are open to them.
+export const LIBRARY_ORIGINS=['http://192.168.68.57:8457','http://127.0.0.1:4420','http://localhost:4420'];
+const LIBRARY_OPS=new Set(['login','logout','session','health','ask','feedback']);
+function libraryOrigin(request){const origin=request.headers.get('origin');return LIBRARY_ORIGINS.includes(origin)?origin:null;}
+const corsHeaders=origin=>({'access-control-allow-origin':origin,'access-control-allow-headers':'content-type, authorization','access-control-allow-methods':'GET, POST','access-control-max-age':'600','vary':'origin'});
 function allowedOrigin(request){const origin=request.headers.get('origin');return ['https://dolphincentrifuge.com','https://www.dolphincentrifuge.com','https://dolphin-centrifuge-website.pages.dev','https://codex-central-staff.dolphin-centrifuge-website.pages.dev'].includes(origin);}
 
 export default {
  async fetch(request,env){
+  const library=libraryOrigin(request);
+  if(!library)return handle(request,env,null);
+  if(request.method==='OPTIONS')return new Response(null,{status:204,headers:corsHeaders(library)});
+  const response=await handle(request,env,library),result=new Response(response.body,response);
+  for(const [k,v] of Object.entries(corsHeaders(library)))result.headers.set(k,v);
+  return result;
+ }
+};
+
+async function handle(request,env,library){
   try{
    const pathname=new URL(request.url).pathname;
    if(!env.AGENT_TOKEN||!env.SESSION_KEY||!env.STAFF_PASSWORD_HASH)return json({error:'Central is being configured.'},503);
@@ -38,15 +54,18 @@ export default {
    }
    if(!pathname.startsWith('/central/api/'))return json({error:'Not found'},404);
    const op=pathname.slice('/central/api/'.length);
-   if(request.method==='POST'&&!allowedOrigin(request))return json({error:'Please use the Central page to make this request.'},403);
+   if(library&&!LIBRARY_OPS.has(op)&&!op.startsWith('result/'))return json({error:'Not found'},404);
+   if(request.method==='POST'&&!allowedOrigin(request)&&!library)return json({error:'Please use the Central page to make this request.'},403);
    if(op==='login'&&request.method==='POST'){
     const data=await body(request,1000);
     const ipHash=await sha(request.headers.get('cf-connecting-ip')||'unknown');
     const rate=await rpc('login-attempt',{key:ipHash});if(rate.status!==200)return rate;
     if(typeof data.password!=='string'||!equal(await sha(data.password),env.STAFF_PASSWORD_HASH))return json({error:'That staff password was not recognized.'},401);
+    if(library)return json({ok:true,token:await makeSession(env.SESSION_KEY)});
     return json({ok:true},200,{'set-cookie':cookie(await makeSession(env.SESSION_KEY))});
    }
-   const token=(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('central_session='))?.slice(16);
+   const bearer=/^Bearer ([A-Za-z0-9_.-]{20,400})$/.exec(request.headers.get('authorization')||'')?.[1];
+   const token=bearer||(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('central_session='))?.slice(16);
    const session=await readSession(token,env.SESSION_KEY);
    if(!session)return json({error:'Sign in with the Dolphin staff password.',signIn:true},401);
    if(op==='logout'&&request.method==='POST')return json({ok:true},200,{'set-cookie':'central_session=; Path=/central; HttpOnly; Secure; SameSite=Strict; Max-Age=0'});
@@ -61,7 +80,7 @@ export default {
     if(typeof data.question!=='string'||!data.question.trim()||data.question.length>6000||typeof(data.context||'')!=='string'||(data.context||'').length>18000)return json({error:'Add a question and keep the context under 18,000 characters.'},400);
     const history=Array.isArray(data.history)?data.history.slice(-6).map(x=>({question:String(x.question||'').slice(0,3000),answer:String(x.answer||'').slice(0,5000)})):[];
     if(JSON.stringify(history).length>22000)return json({error:'Start a new question to shorten this conversation.'},400);
-    return rpc('ask',{sid:session.sid,question:data.question.trim(),context:data.context||'',history});
+    return rpc('ask',{sid:session.sid,question:data.question.trim(),context:data.context||'',history,...(data.mode==='library'?{mode:'library'}:{})});
    }
    if(op.startsWith('result/')&&request.method==='GET')return rpc('result',{sid:session.sid,id:op.slice(7)});
    if(op==='feedback'&&request.method==='POST'){
@@ -70,8 +89,7 @@ export default {
    }
    return json({error:'Not found'},404);
   }catch{return json({error:'Central could not complete that request. Please try again.'},500);}
- }
-};
+}
 
 export class CentralQueue{
  constructor(state,env){this.state=state;this.env=env;}
