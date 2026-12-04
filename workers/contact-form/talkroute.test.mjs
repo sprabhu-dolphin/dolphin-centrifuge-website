@@ -112,3 +112,50 @@ test('authenticated webhook upserts one talkroute_api row through the shared cal
   assert.equal(writes[0].args[4], talkrouteCallRaw(callEvent).source_message_id);
   assert.equal(writes[0].args[13], '7023234800');
 });
+
+// A failed database write must not lose the call: it is emailed to sales, marked NOT SAVED (owner order 2026-12-04).
+function failingDb() {
+  return {
+    prepare() {
+      return {
+        bind() { return { first: async () => null, all: async () => ({ results: [] }), run: async () => { throw new Error('D1_ERROR: database or disk is full'); } }; },
+        all: async () => ({ results: [] }),
+      };
+    },
+  };
+}
+async function postWithMail(db, resendOk) {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).includes('resend.com')) {
+      if (!resendOk) return new Response('down', { status: 503 });
+      sent.push(JSON.parse(init.body));
+      return Response.json({ id: 'x' });
+    }
+    return realFetch(url, init);
+  };
+  try {
+    const res = await worker.fetch(new Request(BASE + SECRET, { method: 'POST', body: JSON.stringify(callEvent) }),
+      { ...env(db), RESEND_API_KEY: 're_test' }, {});
+    return { res, sent };
+  } finally { globalThis.fetch = realFetch; }
+}
+
+test('insert fails: the call is emailed marked NOT SAVED and Talkroute gets 200', async () => {
+  const { res, sent } = await postWithMail(failingDb(), true);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.saved, false);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /^NOT SAVED - phone call from \+17023234800/);
+  assert.match(sent[0].text, /NOT SAVED TO THE DASHBOARD/);
+  assert.match(sent[0].text, /Caller: \+17023234800/);
+  assert.match(sent[0].text, /42 seconds/);
+});
+
+test('insert fails and the email fails too: Talkroute gets 500 so it can retry', async () => {
+  const { res, sent } = await postWithMail(failingDb(), false);
+  assert.equal(res.status, 500);
+  assert.equal(sent.length, 0);
+});

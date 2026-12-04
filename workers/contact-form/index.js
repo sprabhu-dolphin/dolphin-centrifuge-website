@@ -24,6 +24,7 @@ import {
   BEACON_ALERT_DAILY_DEFAULT, BEACON_DAILY_ROWS_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR,
   checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveDailyRows, utcDay,
 } from './beacon-guard.js';
+import { checkDatabaseSize } from './size-alarm.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
 const SOURCE_RETRY_COUNT = 2;
@@ -704,10 +705,55 @@ async function handleTalkrouteWebhook(request, env, providedSecret) {
       status: 200, headers: CORS_HEADERS,
     });
   } catch (err) {
-    console.error('Talkroute webhook ingest error:', err.message);
+    console.error('Talkroute webhook ingest error:', err && err.message);
+    // The call must not be lost with the database: email the parsed call to sales first, marked NOT SAVED. Answer 200
+    // when that email went out (Talkroute then does not retry and email again); 500 only when nothing holds the call.
+    const emailed = await emailCallNotSaved(env, raw, err);
+    if (emailed) {
+      return new Response(JSON.stringify({ success: true, saved: false, emailed: true }), {
+        status: 200, headers: CORS_HEADERS,
+      });
+    }
     return new Response(JSON.stringify({ error: 'Database error' }), {
       status: 500, headers: CORS_HEADERS,
     });
+  }
+}
+
+// Returns true when the NOT SAVED email to sales was accepted by Resend.
+async function emailCallNotSaved(env, raw, error) {
+  if (!env.RESEND_API_KEY) return false;
+  try {
+    const call = normalizeCallRecord(raw);
+    const caller = call.callerRaw || call.callerPhoneE164 || 'unknown caller';
+    const lines = [
+      'NOT SAVED TO THE DASHBOARD: the database refused this phone call, so this email is the only record.',
+      '',
+      `Caller: ${caller}`,
+      `Time: ${call.createdAt}`,
+      `Voicemail length: ${call.durationSeconds ? call.durationSeconds + ' seconds' : 'none or unknown'}`,
+      `Transcript: ${call.transcriptSnippet || 'none'}`,
+      `Mailbox: ${call.mailbox || 'n/a'}`,
+      `Talkroute message id: ${call.sourceMessageId || 'n/a'}`,
+      `Error: ${cleanText(error && error.message, 300)}`,
+    ];
+    const text = lines.join('\n');
+    const html = `<div style="font-family:Arial,sans-serif;color:#1f2937;max-width:760px;line-height:1.45;"><h2 style="color:#9f1239;margin:0 0 12px;">NOT SAVED: phone call from ${esc(caller)}</h2><pre style="white-space:pre-wrap;">${esc(text)}</pre></div>`;
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: 'Dolphin Lead Monitor <noreply@dolphincentrifuge.com>',
+        to: leadMonitorRecipients(env),
+        subject: `NOT SAVED - phone call from ${caller}`.replace(/[\r\n]+/g, ' '),
+        text,
+        html,
+      }),
+    });
+    return response.ok;
+  } catch (mailErr) {
+    console.error('Call NOT SAVED email failed:', mailErr && mailErr.message);
+    return false;
   }
 }
 
@@ -828,6 +874,12 @@ async function handleScheduledLeadMonitor(controller, env) {
     await sendLeadMonitorFailureAlert(env, err, scheduledTime);
   }
   await alertLeadsNotEmailed(env, scheduledTime);
+  try {
+    const size = await checkDatabaseSize(env, (subject, text, html) => sendLeadMonitorEmail(env, subject, text, html), { dashboardUrl: adminDashboardUrl(env) });
+    if (size.sizeMb !== null) console.log('Forms database size: ' + Math.round(size.sizeMb) + ' MB');
+  } catch (err) {
+    console.error('Database size check failed:', err && err.message);
+  }
 }
 
 // Leads that were saved while the email to sales failed carry "EMAIL NOT SENT" in admin_notes (markLeadEmailNotSent).
@@ -1761,7 +1813,7 @@ async function sendLeadMonitorFailureAlert(env, error, scheduledTime) {
 }
 
 async function sendLeadMonitorEmail(env, subject, text, html) {
-  if (!env.RESEND_API_KEY) return;
+  if (!env.RESEND_API_KEY) return false;
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -1779,6 +1831,7 @@ async function sendLeadMonitorEmail(env, subject, text, html) {
   if (!response.ok) {
     console.error('Lead monitor alert email error:', { status: response.status });
   }
+  return response.ok;
 }
 
 function leadMonitorRecipients(env) {
@@ -2786,6 +2839,36 @@ function safeJson(value, max = 20000) {
   }
 }
 
+// What a stored page view keeps of the attribution. It used to store the whole object (including rawJson, firstTouchJson and
+// the page trail, which repeat the same data several times, up to 12,000 characters a row). Owner order 2026-12-04: stop that
+// growth at the source. The only readers of visitor_events.attribution_json are the ChatGPT funnel (reads $.content, needs
+// valid JSON) and the dashboard timeline (reads target and link_text, which page views do not carry). The page, referrer,
+// source, medium, campaign and term already have their own columns. Always valid JSON, at most EVENT_ATTRIBUTION_MAX characters.
+const EVENT_ATTRIBUTION_MAX = 2000;
+export function compactEventAttribution(attribution, max = EVENT_ATTRIBUTION_MAX) {
+  const a = attribution || {};
+  const kept = {
+    content: a.content || '',
+    gclid: a.gclid || '',
+    gbraid: a.gbraid || '',
+    wbraid: a.wbraid || '',
+    msclkid: a.msclkid || '',
+    ga_client_id: a.gaClientId || '',
+    ga_session_id: a.gaSessionId || '',
+    first_touch_id: a.firstTouchId || '',
+    landing_page: a.landingPage || '',
+    form_name: a.formName || '',
+  };
+  for (const key of Object.keys(kept)) if (!kept[key]) delete kept[key];
+  // Only crafted input can pass the cap; shed the longest optional fields first so the result stays valid JSON.
+  for (const key of ['landing_page', 'msclkid', 'wbraid', 'gbraid', 'gclid', 'first_touch_id', 'ga_client_id', 'ga_session_id', 'form_name']) {
+    if (JSON.stringify(kept).length <= max) break;
+    delete kept[key];
+  }
+  if (JSON.stringify(kept).length > max) return JSON.stringify({ content: String(kept.content || '').slice(0, 200) });
+  return JSON.stringify(kept);
+}
+
 function parseMaybeJson(value) {
   if (!value) return null;
   if (typeof value === 'object') return value;
@@ -3540,7 +3623,7 @@ async function recordVisitorPageview(env, attribution, visitor, page, knownProfi
       visitor.country,
       visitor.region,
       visitor.city,
-      safeJson(attribution, 12000),
+      compactEventAttribution(attribution),
       safeJson(visitor, 4000)
     ).run();
 
