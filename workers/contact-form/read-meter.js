@@ -4,7 +4,7 @@
 // Form posts, phone calls and the lead monitor are only recorded, never refused. The day is the UTC day (resets at 00:00 UTC).
 // The shared total lives in usage_meter (kind 'reads', column rows_written holds the rows read), flushed in one upsert per 200 rows or 30 s.
 
-export const DAILY_ROWS_READ_DEFAULT = 500000;
+export const DAILY_ROWS_READ_DEFAULT = 300000;
 export const READ_KIND = 'reads';
 export const FLUSH_ROWS = 200;
 export const FLUSH_MS = 30000;

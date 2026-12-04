@@ -161,7 +161,7 @@ export function stripSiteRoutePrefix(request) {
   return new Request(url.toString(), request);
 }
 
-// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 500,000 rows). Only the dashboard routes
+// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the dashboard routes
 // (/admin*) and the two visitor beacons are ever refused when the share is used up; form posts, phone calls, the Talkroute webhook and
 // the daily lead monitor only record their reads and always run.
 const ENFORCED_READ_PATHS = (path) => path.startsWith('/admin') || path === '/track/pageview' || path === '/track/event';
