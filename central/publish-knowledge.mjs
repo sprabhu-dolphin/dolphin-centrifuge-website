@@ -1,49 +1,73 @@
 // Versioned private cloud publication. Every upload batch is safe to replay.
-import {writeFile,mkdir} from 'node:fs/promises';
+//   node publish-knowledge.mjs            publish to Cloudflare D1 within the daily write share (resumes next UTC day)
+//   node publish-knowledge.mjs --plan     count what a publish writes, on a throwaway local copy; Cloudflare untouched
+//   node publish-knowledge.mjs --local D  publish into a local copy kept in folder D (for tests); Cloudflare untouched
+// Daily write share (owner order 2026-12-04, after the 2026-12-03 outage): the account's free plan allows 100,000 D1
+// rows written a day for everything. Before it writes anything the publisher publishes the release into a throwaway
+// local D1 and counts every step's rows as D1 counts them. It then writes to Cloudflare step by step and stops before a
+// step that would take its own total for the UTC day past 40,000 rows; the same command continues after 00:00 UTC
+// (7 PM Eastern). Rows actually written come from D1's own per-query counts and are kept in write-ledger.json.
+import {writeFile,readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {gzipSync,gunzipSync} from 'node:zlib';
+import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
+import {existsSync} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {Knowledge} from './knowledge.mjs';
-import {compactInserts} from './sql-batches.mjs';
-import {uploadSearchIndex} from './search-index.mjs';
+import {publishRelease,rowsOf,writeShare,StopForToday} from './publish-core.mjs';
+
+export const DAILY_ROWS_WRITTEN=40000;
 const account='b421c569a13f32171251c80aa3c491a0',database='fc438771-53ef-4ea6-b9d2-a1927fe9ba68';
 const endpoint=`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}/query`;
-const quote=v=>"'"+String(v??'').replaceAll("'","''")+"'";
-async function query(sql,params=[]){
+const args=process.argv.slice(2),localDir=args.includes('--local')?path.resolve(args[args.indexOf('--local')+1]):null,planOnly=args.includes('--plan');
+
+async function cloudQuery(sql,params=[]){
+ if(Array.isArray(sql))sql=sql.join(';');
  for(let attempt=0;attempt<4;attempt++){
   try{const r=await fetch(endpoint,{method:'POST',headers:{authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'content-type':'application/json'},body:JSON.stringify({sql,params}),signal:AbortSignal.timeout(90000)});const j=await r.json();if(!r.ok||!j.success||j.result?.some(x=>x.success===false)){const error=new Error('Cloud query failed: HTTP '+r.status+' codes '+(j.errors||[]).map(e=>e.code).join(','));error.permanent=r.status<500&&r.status!==429;throw error;}return j.result;
   }catch(error){if(error.permanent||attempt===3)throw error;console.log('Retrying interrupted cloud batch');await new Promise(r=>setTimeout(r,2000*(attempt+1)));}
  }
 }
+// A local D1 (Miniflare, the engine wrangler uses for local D1), which reports rows read and written as D1 does.
+async function localD1(dir){
+ let entry;try{entry=createRequire(import.meta.url).resolve('miniflare');}catch{entry=path.join(process.env.APPDATA||'','npm','node_modules','wrangler','node_modules','miniflare','dist','src','index.js');}
+ if(!existsSync(entry))throw new Error('Miniflare (installed with wrangler) is needed to count a publish locally');
+ const {Miniflare}=await import(pathToFileURL(entry).href);
+ const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response(null)}}',d1Databases:{KNOWLEDGE:'local-knowledge'},d1Persist:dir});
+ const db=await mf.getD1Database('KNOWLEDGE');
+ const query=async(sql,params=[])=>Array.isArray(sql)?db.batch(sql.map(s=>db.prepare(s))):[await db.prepare(sql).bind(...params).all()];
+ return {query,dispose:()=>mf.dispose()};
+}
+// Publish into a throwaway local copy; rows written per step. The local engine counts as production D1 does: each index
+// entry an insert adds counts (the 2026-12-04 index upload: 2,145 here and in Cloudflare's analytics), and FTS5 passage
+// rows count once (2026-12-03: 21,782 rows written in Cloudflare for a 20,416-passage publish without an index).
+async function measure(kb,release){
+ const dir=await mkdtemp(path.join(os.tmpdir(),'dolphin-central-plan-'));const local=await localD1(dir);const plan=new Map();let step='schema';
+ try{await publishRelease(async(sql,params)=>{const result=await local.query(sql,params);plan.set(step,(plan.get(step)||0)+rowsOf(result).written);return result;},{kb,release,before:async s=>{step=s;}});}
+ finally{await local.dispose();await rm(dir,{recursive:true,force:true});}
+ return plan;
+}
+
 const out=path.join(process.env.LOCALAPPDATA,'Dolphin','Central','cloud-publish');await mkdir(out,{recursive:true});
 const kb=new Knowledge({captureSources:true});console.log('Reading private source snapshot');await kb.load();
 const release=createHash('sha256').update(JSON.stringify(kb.info.sourceFiles)).digest('hex').slice(0,20);
-await query(`CREATE TABLE IF NOT EXISTS knowledge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_search USING fts5(release UNINDEXED,id UNINDEXED,title,heading,text,url UNINDEXED,kind UNINDEXED,date UNINDEXED,tokenize='porter unicode61'); CREATE TABLE IF NOT EXISTS source_archive (release TEXT,name TEXT,part INTEGER,content TEXT,PRIMARY KEY(release,name,part));`);
-const active=(await query("SELECT value FROM knowledge_meta WHERE key='active'"))[0].results;
-const rowBase=parseInt(release.slice(0,6),16)*1000000;
-if(active.length&&JSON.parse(active[0].value).release===release){
- // A release published before the search index existed gets its index here, once (Central then stops full-table searches).
- if(!(await query('SELECT key FROM knowledge_meta WHERE key=?',['search:'+release]))[0].results.length)console.log(JSON.stringify({release,searchIndex:await uploadSearchIndex(query,{release,rowBase,docs:kb.docs})}));
- console.log('This exact release is already active');process.exit(0);
+
+if(localDir){
+ await mkdir(localDir,{recursive:true});const local=await localD1(localDir);
+ try{console.log(JSON.stringify(await publishRelease(local.query,{kb,release,log:x=>console.log(JSON.stringify(x))}),(k,v)=>k==='info'?undefined:v));}finally{await local.dispose();}
+ process.exit(0);
 }
-const progressKey='publish:'+release;const progressRows=(await query('SELECT value FROM knowledge_meta WHERE key=?',[progressKey]))[0].results;
-let progress=progressRows.length?JSON.parse(progressRows[0].value):{offset:0};
-if(!progressRows.length){await query(`DELETE FROM knowledge_search WHERE release=${quote(release)}; DELETE FROM source_archive WHERE release=${quote(release)};`);await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',[progressKey,JSON.stringify(progress)]);}
-if(progress.archiveEncoding!=='gzip-base64'){await query('DELETE FROM source_archive WHERE release=?',[release]);progress={offset:Math.min(progress.offset,kb.docs.length),archiveEncoding:'gzip-base64'};await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',[progressKey,JSON.stringify(progress)]);}
-const collision=(await query('SELECT count(*) AS n FROM knowledge_search WHERE rowid>=? AND rowid<? AND release<>?',[rowBase,rowBase+kb.docs.length,release]))[0].results[0].n;if(collision)throw new Error('Document identifier range conflicts with another release');
-const statements=kb.docs.map((d,i)=>`INSERT OR REPLACE INTO knowledge_search (rowid,release,id,title,heading,text,url,kind,date) VALUES (${rowBase+i},${[release,d.id,d.title,d.heading,d.text,d.url,d.kind,d.date].map(quote).join(',')})`);
-for(const [index,source] of kb.info.sourceFiles.entries()){
- const text=gzipSync(Buffer.from(kb.sourceContents[index],'utf8')).toString('base64');
- for(let at=0,part=0;at<text.length;part++){let end=Math.min(at+24000,text.length);if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--;statements.push(`INSERT OR REPLACE INTO source_archive VALUES (${quote(release)},${quote(source.name)},${part},${quote(text.slice(at,end))})`);at=end;}
-}
-console.log(JSON.stringify({release,passages:kb.docs.length,records:statements.length,resumingAt:progress.offset}));
-let lastReport=0;
-while(progress.offset<statements.length){const batch=[];let size=0,next=progress.offset;while(next<statements.length&&(size+Buffer.byteLength(statements[next])<750000||!batch.length)){batch.push(statements[next]);size+=Buffer.byteLength(statements[next]);next++;}await query(compactInserts(batch));progress.offset=next;await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',[progressKey,JSON.stringify(progress)]);if(Date.now()-lastReport>30000){console.log('Uploaded '+next+' of '+statements.length+' records');lastReport=Date.now();}}
-// Every passage batch above succeeded, so the release holds kb.docs.length passages; no table scan to count them.
-const count=kb.docs.length;
-for(const source of kb.info.sourceFiles){const chunks=[];for(let offset=0;;offset+=20){const rows=(await query('SELECT content FROM source_archive WHERE release=? AND name=? ORDER BY part LIMIT 20 OFFSET ?',[release,source.name,offset]))[0].results;for(const row of rows)chunks.push(row.content);if(rows.length<20)break;}if(createHash('sha256').update(gunzipSync(Buffer.from(chunks.join(''),'base64'))).digest('hex')!==source.sha256)throw new Error('Cloud source hash mismatch: '+source.name);console.log('Verified '+source.name);}
-console.log(JSON.stringify({release,searchIndex:await uploadSearchIndex(query,{release,rowBase,docs:kb.docs})}));
-const metadata={release,info:{...kb.info,hosting:'cloud',passages:count,sourceArchiveEncoding:'gzip-base64'},writing:{guide:kb.writingGuide,examples:kb.wording}};
-await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['release:'+release,JSON.stringify(metadata)]);
-await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['active',JSON.stringify({release,info:metadata.info})]);
-await writeFile(path.join(out,'published-release.json'),JSON.stringify({release,info:metadata.info,verifiedAt:new Date().toISOString()},null,2));console.log(JSON.stringify({release,passages:count,sourceFiles:kb.info.sourceFiles.length,verified:true}));
+
+const plan=await measure(kb,release),total=[...plan.values()].reduce((a,b)=>a+b,0);
+console.log(JSON.stringify({release,plan:{rowsWritten:total,searchIndex:plan.get("index")||0,passages:kb.docs.length,days:Math.ceil(total/DAILY_ROWS_WRITTEN),steps:plan.size}}));
+if(planOnly)process.exit(0);
+
+const ledgerFile=path.join(out,'write-ledger.json');let ledger={};try{ledger=JSON.parse(await readFile(ledgerFile,'utf8'));}catch{}
+const share=writeShare({plan,ledger,limit:DAILY_ROWS_WRITTEN}),before=async step=>share.before(step);
+async function cloud(sql,params){const result=await cloudQuery(sql,params);share.record(rowsOf(result));await writeFile(ledgerFile,JSON.stringify(ledger,null,1));return result;}
+try{
+ const result=await publishRelease(cloud,{kb,release,before,log:x=>console.log(JSON.stringify(x))});
+ if(!result.alreadyActive)await writeFile(path.join(out,'published-release.json'),JSON.stringify({release,info:result.info,publishedAt:new Date().toISOString()},null,2));
+ console.log(JSON.stringify({release,alreadyActive:!!result.alreadyActive,searchIndex:result.searchIndex,writtenToday:share.day().written}));
+}catch(error){if(!(error instanceof StopForToday))throw error;console.log(error.message);}

@@ -31,7 +31,7 @@ async function publish(docs,release='abcdef0123456789abcd'){
  docs.forEach((d,i)=>ins.run(rowBase+i,release,d.id,d.title,d.heading,d.text,d.url,d.kind,d.date));
  store.db.prepare('INSERT INTO knowledge_meta VALUES (?,?)').run('active',JSON.stringify({release,info:{passages:docs.length}}));
  // the publisher's own upload path, over a query function shaped like its D1 HTTP call
- const query=async(sql,params=[])=>{if(params.length)store.db.prepare(sql).run(...params);else store.db.exec(sql);return [{results:[]}];};
+ const query=async(sql,params=[])=>{if(params.length)store.db.prepare(sql).run(...params);else for(const s of [].concat(sql))store.db.exec(s);return [{results:[]}];};
  const result=await uploadSearchIndex(query,{release,rowBase,docs});
  return {store,result};
 }

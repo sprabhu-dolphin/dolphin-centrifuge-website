@@ -7,7 +7,7 @@
 // table's terms. BM25 statistics are the release's own (passages of older releases no longer weigh in).
 import {DatabaseSync} from 'node:sqlite';
 import {porterStem,bucketOf} from './stem.mjs';
-import {compactInserts} from './sql-batches.mjs';
+import {compactInsertGroups} from './sql-batches.mjs';
 
 export const SEARCH_INDEX_VERSION=1;
 const K1=1.2,B=0.75,WEIGHTS={title:3,heading:2,text:1},SCALE=1e7;
@@ -60,7 +60,7 @@ export async function uploadSearchIndex(query,{release,rowBase,docs}){
  await query(POSTINGS_TABLE);
  const quote=v=>"'"+String(v).replaceAll("'","''")+"'";
  const statements=index.rows.map(r=>`INSERT OR REPLACE INTO knowledge_postings (release,bucket,part,content) VALUES (${quote(release)},${r.bucket},${r.part},${quote(r.content)})`);
- for(let at=0;at<statements.length;){const batch=[];let size=0;while(at<statements.length&&(size+statements[at].length<700000||!batch.length)){batch.push(statements[at]);size+=statements[at].length;at++;}await query(compactInserts(batch));}
+ for(let at=0;at<statements.length;){const batch=[];let size=0;while(at<statements.length&&(size+statements[at].length<700000||!batch.length)){batch.push(statements[at]);size+=statements[at].length;at++;}await query(compactInsertGroups(batch));}
  await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['search:'+release,JSON.stringify(index.meta)]);
  return {rows:index.rows.length,buckets:index.meta.buckets,terms:index.meta.terms,bytes:index.stats.bytes};
 }

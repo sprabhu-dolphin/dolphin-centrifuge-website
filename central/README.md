@@ -34,4 +34,15 @@ A knowledge search does not run the FTS5 `MATCH ... ORDER BY bm25` query when th
 
 The Worker (`workers/central/knowledge.mjs`) maps query words to index terms with `central/stem.mjs`, a port of FTS5's porter stemmer that matches SQLite on every word of the corpus. It reads one index row per query word, sums the contributions, and fetches the best passages by rowid. On a local copy of release 6f305aedaa700967e8f4, 100 test searches returned the same passages in the same order, at about 100 rows read each instead of about 18k. BM25 statistics are the active release's own; on the live table the FTS5 query also counted older releases' passages.
 
-`publish-knowledge.mjs` uploads the index before switching a new release active. Run against an already-active release that has no index, it adds the index and exits. The passage count comes from the upload itself (no `count(*)` scan). To back out, delete the `search:<release>` meta row: the Worker then uses the FTS5 query again. Test batches run on a local copy (Miniflare D1), never on the live database.
+`publish-knowledge.mjs` uploads the index before switching a new release active. Run against an already-active release that has no index, it adds the index and exits. The passage count comes from the upload itself (no `count(*)` scan). Test batches run on a local copy (Miniflare D1), never on the live database.
+
+## Daily D1 shares (2026-12-04)
+
+The Cloudflare free plan gives the whole account 5,000,000 D1 rows read, 100,000 rows written and 100,000 Worker requests a day (UTC). The email tracker and the forms share them, so Central keeps to fixed shares:
+
+- **No full-text fallback.** The Worker searches only through the search index. A release without one answers "Central's search is being prepared" after reading the two meta rows that say so.
+- **Reads: 1,500,000 rows a UTC day.** Every D1 query the Worker makes goes through `workers/central/meter.mjs`, which adds D1's own `meta.rows_read` to a per-day record in the Durable Object's storage and refuses the next query at the share. People asking get one plain line until 00:00 UTC (7 PM Eastern). `/central/api/health` shows the day's count (`d1Today`).
+- **Writes: 40,000 rows a UTC day for publishing.** Before writing, `publish-knowledge.mjs` publishes the release into a throwaway local D1 and counts every step's rows (`--plan` prints the count and stops). It then writes to Cloudflare step by step, records D1's own counts in `%LOCALAPPDATA%DolphinCentralcloud-publishwrite-ledger.json`, and stops before a step that would take the day past 40,000. The same command continues after 00:00 UTC. A full publish of release 6f305aedaa700967e8f4 (20,416 passages) is 23,933 rows, of which the search index is 2,145; Cloudflare counted 21,782 for the same publish without the index on 2026-12-03.
+- **Requests.** The local agent (`central/agent.mjs`) checks the Worker every 10 minutes while the Worker answers in the cloud, instead of every 6 seconds (14,400 requests a day).
+
+Old releases stay in the database; nothing deletes them.
