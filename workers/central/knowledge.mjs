@@ -3,12 +3,15 @@
 // query word and one row per passage returned. There is no full-text fallback (owner order 2026-12-04, after full-table
 // FTS5 searches used up the account's free D1 reads on 2026-12-03): a release without an index answers nothing and
 // reads nothing more than the two meta rows that say so.
+// Passages: a release published with storage 'table' has its own plain table (central/passages-table.mjs, name checked as
+// exactly 20 hex characters); older releases are read from the shared knowledge_search table.
 import {porterStem,bucketOf} from '../../central/stem.mjs';
+import {passagesTable,PASSAGE_STORAGE} from '../../central/passages-table.mjs';
 const stop=new Set('the a an and or of in for to from on with is are it this that we you our your can could would please about have has be as at by what how which do does will need want thank thanks regards hello hi information request question customer company name dolphin centrifuge centrifuges draft response helpful using supplied only most important'.split(' '));
 export function queryTerms(text){return [...new Set((String(text).toLowerCase().replace(/\buco\b/g,'used cooking oil').replace(/\bfuel\b/g,'fuel diesel').match(/[a-z0-9]+/g)||[]).filter(t=>t.length>1&&!stop.has(t)))].slice(0,32);}
 export class CloudKnowledge{
- constructor(db){this.db=db;this.release='';this.info=null;this.writing=null;this.index=null;this.postings=new Map();}
- async load(){if(this.release)return;const row=await this.db.prepare("SELECT value FROM knowledge_meta WHERE key='active'").first();if(!row)throw new Error('KNOWLEDGE_UNAVAILABLE');const data=JSON.parse(row.value);this.release=data.release;this.info=data.info;}
+ constructor(db){this.db=db;this.release='';this.table='';this.info=null;this.writing=null;this.index=null;this.postings=new Map();}
+ async load(){if(this.release)return;const row=await this.db.prepare("SELECT value FROM knowledge_meta WHERE key='active'").first();if(!row)throw new Error('KNOWLEDGE_UNAVAILABLE');const data=JSON.parse(row.value);this.table=data.info?.storage===PASSAGE_STORAGE?passagesTable(data.release):'knowledge_search';this.release=data.release;this.info=data.info;}
  async search(query,{limit=12,kind}={}){
   await this.load();const terms=queryTerms(query);if(!terms.length)return [];
   const index=await this.searchIndex(),top=Math.min(limit*3,60);
@@ -59,7 +62,7 @@ export class CloudKnowledge{
  }
  async passages(rowids){
   if(!rowids.length)return [];
-  const r=await this.db.prepare(`SELECT rowid AS r,id,title,heading,text,url,kind,date FROM knowledge_search WHERE rowid IN (${rowids.map(()=>'?').join(',')})`).bind(...rowids).all();
+  const r=await this.db.prepare(`SELECT rowid AS r,id,title,heading,text,url,kind,date FROM ${this.table} WHERE rowid IN (${rowids.map(()=>'?').join(',')})`).bind(...rowids).all();
   const byRow=new Map(r.results.map(({r:row,...d})=>[row,d]));return rowids.map(row=>byRow.get(row)).filter(Boolean);
  }
  async contactSources(question){if(!/\baddress\b|\bphone\b|\bcontact details\b|\bwhere\b.*\b(?:ship|send|visit|locat)/i.test(question))return [];await this.load();

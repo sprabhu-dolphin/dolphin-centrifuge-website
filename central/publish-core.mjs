@@ -1,13 +1,15 @@
 // One knowledge release's upload as named steps. Before each write step the caller's before(step) runs; it may stop
-// the run (the daily write share in publish-knowledge.mjs), and a later run resumes at the publish:<release> progress
-// row. The same function publishes into a throwaway local D1 first to count every step's rows, then into Cloudflare.
+// the run (the daily shares in publish-knowledge.mjs), and a later run resumes at the publish:<release> progress row.
+// The same function publishes into a throwaway local D1 first to count every step's rows, then into Cloudflare.
+// Passages go into the release's own plain table (passages-table.mjs); releases published before 2026-12-04 live in the
+// shared knowledge_search table, which this file no longer writes to, deletes from or drops.
 import {gzipSync} from 'node:zlib';
 import {compactInsertGroups} from './sql-batches.mjs';
 import {uploadSearchIndex} from './search-index.mjs';
+import {passagesTable,passagesTableSchema,PASSAGE_STORAGE} from './passages-table.mjs';
 
 export const SCHEMA=[
  'CREATE TABLE IF NOT EXISTS knowledge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
- "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_search USING fts5(release UNINDEXED,id UNINDEXED,title,heading,text,url UNINDEXED,kind UNINDEXED,date UNINDEXED,tokenize='porter unicode61')",
  'CREATE TABLE IF NOT EXISTS source_archive (release TEXT,name TEXT,part INTEGER,content TEXT,PRIMARY KEY(release,name,part))'
 ];
 const quote=v=>"'"+String(v??'').replaceAll("'","''")+"'";
@@ -15,8 +17,8 @@ export const releaseRowBase=release=>parseInt(release.slice(0,6),16)*1000000;
 const BATCH_BYTES=750000;
 
 export function releaseStatements(kb,release){
- const rowBase=releaseRowBase(release);
- const statements=kb.docs.map((d,i)=>`INSERT OR REPLACE INTO knowledge_search (rowid,release,id,title,heading,text,url,kind,date) VALUES (${rowBase+i},${[release,d.id,d.title,d.heading,d.text,d.url,d.kind,d.date].map(quote).join(',')})`);
+ const rowBase=releaseRowBase(release),table=passagesTable(release);
+ const statements=kb.docs.map((d,i)=>`INSERT OR REPLACE INTO ${table} (n,id,title,heading,text,url,kind,date) VALUES (${rowBase+i},${[d.id,d.title,d.heading,d.text,d.url,d.kind,d.date].map(quote).join(',')})`);
  for(const [index,source] of kb.info.sourceFiles.entries()){
   const text=gzipSync(Buffer.from(kb.sourceContents[index],'utf8')).toString('base64');
   for(let at=0,part=0;at<text.length;part++){let end=Math.min(at+24000,text.length);if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--;statements.push(`INSERT OR REPLACE INTO source_archive VALUES (${quote(release)},${quote(source.name)},${part},${quote(text.slice(at,end))})`);at=end;}
@@ -26,7 +28,7 @@ export function releaseStatements(kb,release){
 function batchEnd(statements,from){let size=0,next=from;while(next<statements.length&&(size+Buffer.byteLength(statements[next])<BATCH_BYTES||next===from)){size+=Buffer.byteLength(statements[next]);next++;}return next;}
 
 export async function publishRelease(query,{kb,release,before=async()=>{},log=()=>{}}){
- const rowBase=releaseRowBase(release),rows=async(sql,params)=>(await query(sql,params))[0].results;
+ const table=passagesTable(release),rowBase=releaseRowBase(release),rows=async(sql,params)=>(await query(sql,params))[0].results;
  const hasIndex=async()=>(await rows('SELECT key FROM knowledge_meta WHERE key=?',['search:'+release])).length>0;
  await query(SCHEMA);
  const active=await rows("SELECT value FROM knowledge_meta WHERE key='active'");
@@ -37,18 +39,14 @@ export async function publishRelease(query,{kb,release,before=async()=>{},log=()
  const progressKey='publish:'+release,saved=await rows('SELECT value FROM knowledge_meta WHERE key=?',[progressKey]);
  let progress=saved.length?JSON.parse(saved[0].value):null;
  const save=()=>query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',[progressKey,JSON.stringify(progress)]);
- if(!progress||progress.archiveEncoding!=='gzip-base64'){
-  // The rowid bounds are written into the statement: with bound parameters the full-text table cannot use them and reads
-  // every row of every release (74,769 rows on a local copy holding four releases; 0 with the bounds inline).
-  const collision=(await rows(`SELECT count(*) AS n FROM knowledge_search WHERE rowid>=${rowBase} AND rowid<${rowBase+kb.docs.length} AND release<>${quote(release)}`))[0].n;
-  if(collision)throw new Error('Document identifier range conflicts with another release');
-  await before('start');
-  // Clear what an interrupted earlier run of this release left, by its own rowid range and archive key (no table scan).
-  await query([`DELETE FROM knowledge_search WHERE rowid>=${rowBase} AND rowid<${rowBase+kb.docs.length}`,`DELETE FROM source_archive WHERE release=${quote(release)}`]);
-  progress={offset:0,archiveEncoding:'gzip-base64'};await save();
+ if(!progress||progress.storage!==PASSAGE_STORAGE){
+  // Nothing is deleted: every row is written with INSERT OR REPLACE under its fixed key, so a run interrupted earlier is
+  // simply written over.
+  await before('start');await query(passagesTableSchema(release));
+  progress={offset:0,archiveEncoding:'gzip-base64',storage:PASSAGE_STORAGE};await save();
  }
  const statements=releaseStatements(kb,release);
- log({release,passages:kb.docs.length,records:statements.length,resumingAt:progress.offset});
+ log({release,table,passages:kb.docs.length,records:statements.length,resumingAt:progress.offset});
  while(progress.offset<statements.length){
   const next=batchEnd(statements,progress.offset);
   await before('batch:'+progress.offset);
@@ -57,11 +55,46 @@ export async function publishRelease(query,{kb,release,before=async()=>{},log=()
  let searchIndex=null;
  if(!(await hasIndex())){await before('index');searchIndex=await uploadSearchIndex(query,{release,rowBase,docs:kb.docs});}
  await before('activate');
- const metadata={release,info:{...kb.info,hosting:'cloud',passages:kb.docs.length,sourceArchiveEncoding:'gzip-base64'},writing:{guide:kb.writingGuide,examples:kb.wording}};
+ const metadata={release,info:{...kb.info,hosting:'cloud',passages:kb.docs.length,sourceArchiveEncoding:'gzip-base64',storage:PASSAGE_STORAGE},writing:{guide:kb.writingGuide,examples:kb.wording}};
  await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['release:'+release,JSON.stringify(metadata)]);
  await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['active',JSON.stringify({release,info:metadata.info})]);
  return {release,passages:kb.docs.length,searchIndex,info:metadata.info};
 }
+
+// Copy the active release from the shared knowledge_search table into its own plain table, keeping every rowid so its
+// search index stays valid, then mark it storage 'table' so the Worker reads the new table. Reads the old table by rowid
+// range only (bounds inline, see the note above), writes nothing to it and deletes nothing anywhere. Each step copies
+// `step` passages and is checked against the daily shares; a later run resumes at the move:<release> progress row.
+export async function moveActiveToTable(query,{before=async()=>{},step=2000,log=()=>{}}={}){
+ const rows=async(sql,params)=>(await query(sql,params))[0].results;
+ const active=await rows("SELECT value FROM knowledge_meta WHERE key='active'");if(!active.length)throw new Error('No active release');
+ const {release,info}=JSON.parse(active[0].value);
+ if(info?.storage===PASSAGE_STORAGE)return {release,alreadyMoved:true};
+ const table=passagesTable(release),rowBase=releaseRowBase(release),passages=info?.passages;
+ if(!Number.isSafeInteger(passages)||passages<1)throw new Error('The active release does not record its passage count');
+ const index=await rows('SELECT value FROM knowledge_meta WHERE key=?',['search:'+release]);
+ if(!index.length||JSON.parse(index[0].value).rowBase!==rowBase)throw new Error('The active release has no search index at its rowids');
+ const progressKey='move:'+release,saved=await rows('SELECT value FROM knowledge_meta WHERE key=?',[progressKey]);
+ let progress=saved.length?JSON.parse(saved[0].value):{offset:0,copied:0};
+ const save=()=>query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',[progressKey,JSON.stringify(progress)]);
+ await query(passagesTableSchema(release));
+ log({release,table,passages,resumingAt:progress.offset});
+ while(progress.offset<passages){
+  const end=Math.min(progress.offset+step,passages);
+  await before('copy:'+progress.offset);
+  const result=await query(`INSERT OR REPLACE INTO ${table} (n,id,title,heading,text,url,kind,date) SELECT rowid,id,title,heading,text,url,kind,date FROM knowledge_search WHERE rowid>=${rowBase+progress.offset} AND rowid<${rowBase+end}`);
+  const copied=rowsOf(result).written;
+  if(copied<end-progress.offset)throw new Error(`Copied ${copied} of ${end-progress.offset} passages from rowid ${rowBase+progress.offset}; the old table is missing passages`);
+  progress={offset:end,copied:progress.copied+copied};await save();
+ }
+ await before('switch');
+ const mark=key=>query(`UPDATE knowledge_meta SET value=json_set(value,'$.info.storage','${PASSAGE_STORAGE}') WHERE key=? AND json_extract(value,'$.release')=?`,[key,release]);
+ await mark('release:'+release);
+ const switched=rowsOf(await mark('active')).written;
+ if(!switched)throw new Error('The active release changed during the move; nothing was switched');
+ return {release,table,passages};
+}
+
 
 // D1 reports rows read and written per statement; a query's result holds one entry per statement.
 export const rowsOf=results=>results.reduce((t,r)=>({read:t.read+(Number(r?.meta?.rows_read)||0),written:t.written+(Number(r?.meta?.rows_written)||0)}),{read:0,written:0});

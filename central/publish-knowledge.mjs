@@ -2,6 +2,8 @@
 //   node publish-knowledge.mjs            publish to Cloudflare D1 within the daily shares (resumes next UTC day)
 //   node publish-knowledge.mjs --plan     count what a publish reads and writes, on a throwaway local copy; Cloudflare untouched
 //   node publish-knowledge.mjs --local D  publish into a local copy kept in folder D (for tests); Cloudflare untouched
+//   node publish-knowledge.mjs --move-active [--plan]  copy the active release from the shared full-text table into its own
+//                                          plain table within the daily shares (resumes next UTC day), then switch to it
 // Daily shares (owner orders 2026-12-04, after the 2026-12-03 outage): the account's free plan allows 5,000,000 D1 rows
 // read and 100,000 rows written a day for everything. Before it writes anything the publisher publishes the release
 // into a throwaway local D1 and counts every step's rows read and written as D1 counts them. It then writes to
@@ -12,13 +14,13 @@ import {writeFile,readFile,mkdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {Knowledge} from './knowledge.mjs';
-import {publishRelease,rowsOf,dailyShare,StopForToday} from './publish-core.mjs';
-import {localD1,measurePublish,planTotals} from './local-d1.mjs';
+import {publishRelease,moveActiveToTable,rowsOf,dailyShare,StopForToday} from './publish-core.mjs';
+import {localD1,measurePublish,measureMove,planTotals} from './local-d1.mjs';
 
 export const DAILY_ROWS_WRITTEN=40000,DAILY_ROWS_READ=1000000;
 const account='b421c569a13f32171251c80aa3c491a0',database='fc438771-53ef-4ea6-b9d2-a1927fe9ba68';
 const endpoint=`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}/query`;
-const args=process.argv.slice(2),localDir=args.includes('--local')?path.resolve(args[args.indexOf('--local')+1]):null,planOnly=args.includes('--plan');
+const args=process.argv.slice(2),localDir=args.includes('--local')?path.resolve(args[args.indexOf('--local')+1]):null,planOnly=args.includes('--plan'),moveActive=args.includes('--move-active');
 
 async function cloudQuery(sql,params=[]){
  if(Array.isArray(sql))sql=sql.join(';');
@@ -38,11 +40,26 @@ if(localDir){
  process.exit(0);
 }
 
+const ledgerFile=path.join(out,'write-ledger.json');let ledger={};try{ledger=JSON.parse(await readFile(ledgerFile,'utf8'));}catch{}
+
+if(moveActive){
+ // Counted on a local copy holding today's snapshot as an old-style release; the live copy reads the active release.
+ const plan=await measureMove(kb,release),total=planTotals(plan);
+ console.log(JSON.stringify({move:{rowsWritten:total.written,rowsRead:total.read,steps:plan.size,shares:{written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}}}));
+ if(planOnly)process.exit(0);
+ const share=dailyShare({plan,ledger,written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ});
+ const before=async step=>share.before(step);
+ async function cloud(sql,params){const result=await cloudQuery(sql,params);share.record(rowsOf(result));await writeFile(ledgerFile,JSON.stringify(ledger,null,1));return result;}
+ const start={...share.day()};
+ try{const result=await moveActiveToTable(cloud,{before,log:x=>console.log(JSON.stringify(x))});const d=share.day();console.log(JSON.stringify({...result,thisRun:{rowsRead:d.read-start.read,rowsWritten:d.written-start.written},readToday:d.read,writtenToday:d.written}));}
+ catch(error){if(!(error instanceof StopForToday))throw error;console.log(error.message);}
+ process.exit(0);
+}
+
 const plan=await measurePublish(kb,release),total=planTotals(plan);
 console.log(JSON.stringify({release,plan:{rowsWritten:total.written,rowsRead:total.read,searchIndex:plan.get('index')||{read:0,written:0},passages:kb.docs.length,steps:plan.size,shares:{written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}}}));
 if(planOnly)process.exit(0);
 
-const ledgerFile=path.join(out,'write-ledger.json');let ledger={};try{ledger=JSON.parse(await readFile(ledgerFile,'utf8'));}catch{}
 const share=dailyShare({plan,ledger,written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}),before=async step=>share.before(step);
 async function cloud(sql,params){const result=await cloudQuery(sql,params);share.record(rowsOf(result));await writeFile(ledgerFile,JSON.stringify(ledger,null,1));return result;}
 try{

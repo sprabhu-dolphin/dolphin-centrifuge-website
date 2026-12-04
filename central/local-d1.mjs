@@ -6,7 +6,9 @@ import {pathToFileURL} from 'node:url';
 import {existsSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {publishRelease,rowsOf} from './publish-core.mjs';
+import {publishRelease,moveActiveToTable,releaseRowBase,rowsOf} from './publish-core.mjs';
+import {uploadSearchIndex} from './search-index.mjs';
+import {compactInsertGroups} from './sql-batches.mjs';
 
 export async function localD1(dir){
  let entry;try{entry=createRequire(import.meta.url).resolve('miniflare');}catch{entry=path.join(process.env.APPDATA||'','npm','node_modules','wrangler','node_modules','miniflare','dist','src','index.js');}
@@ -15,7 +17,7 @@ export async function localD1(dir){
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response(null)}}',d1Databases:{KNOWLEDGE:'local-knowledge'},d1Persist:dir});
  const db=await mf.getD1Database('KNOWLEDGE');
  const query=async(sql,params=[])=>Array.isArray(sql)?db.batch(sql.map(s=>db.prepare(s))):[await db.prepare(sql).bind(...params).all()];
- return {query,dispose:()=>mf.dispose()};
+ return {db,query,dispose:()=>mf.dispose()};
 }
 
 // Rows read and written per step of one publish. The local engine counts as production D1 does: each index entry an
@@ -33,3 +35,25 @@ export async function measurePublish(kb,release,{query}={}){
  return plan;
 }
 export const planTotals=plan=>[...plan.values()].reduce((t,p)=>({read:t.read+p.read,written:t.written+p.written}),{read:0,written:0});
+
+// A release as it was published before 2026-12-04: passages in the shared full-text table knowledge_search, at the
+// release's rowids, with its search index and active row. For counting the move to a plain table on a local copy.
+export async function seedLegacyRelease(query,kb,release){
+ const rowBase=releaseRowBase(release),quote=v=>"'"+String(v??'').replaceAll("'","''")+"'";
+ await query(['CREATE TABLE IF NOT EXISTS knowledge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',"CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_search USING fts5(release UNINDEXED,id UNINDEXED,title,heading,text,url UNINDEXED,kind UNINDEXED,date UNINDEXED,tokenize='porter unicode61')"]);
+ const groups=compactInsertGroups(kb.docs.map((d,i)=>`INSERT INTO knowledge_search (rowid,release,id,title,heading,text,url,kind,date) VALUES (${rowBase+i},${[release,d.id,d.title,d.heading,d.text,d.url,d.kind,d.date].map(quote).join(',')})`));
+ for(let at=0;at<groups.length;at+=8)await query(groups.slice(at,at+8));
+ await uploadSearchIndex(query,{release,rowBase,docs:kb.docs});
+ const info={hosting:'cloud',passages:kb.docs.length};
+ await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['release:'+release,JSON.stringify({release,info,writing:{guide:'',examples:[]}})]);
+ await query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',['active',JSON.stringify({release,info})]);
+}
+// Rows read and written per step of moving that release into its own plain table, on a throwaway local copy.
+export async function measureMove(kb,release){
+ const dir=await mkdtemp(path.join(os.tmpdir(),'dolphin-central-plan-')),local=await localD1(dir),plan=new Map();let step='setup';
+ try{
+  await seedLegacyRelease(local.query,kb,release);step='read';
+  await moveActiveToTable(async(sql,params)=>{const result=await local.query(sql,params),rows=rowsOf(result),p=plan.get(step)||{read:0,written:0};p.read+=rows.read;p.written+=rows.written;plan.set(step,p);return result;},{before:async s=>{step=s;}});
+ }finally{await local.dispose();await rm(dir,{recursive:true,force:true});}
+ return plan;
+}
