@@ -60,3 +60,32 @@ test('no size in the reply: nothing happens', async () => {
   const r = await checkDatabaseSize(env, m.send);
   assert.equal(r.sizeMb, null); assert.equal(m.sent.length, 0);
 });
+
+import { checkAllDatabaseSizes } from './size-alarm.js';
+test('every database on the account is watched; one email lists all that newly passed a level; each level once', async () => {
+  const { env, db } = fakeEnv(211e6);
+  const mk = (size) => ({ prepare: () => ({ run: async () => ({ meta: { size_after: size } }) }) });
+  env.DB_TRACKER = mk(4e6); env.DB_CENTRAL = mk(305e6); env.DB_DIP = mk(1e6); env.DB_PAPERCLIP = mk(0.5e6);
+  const m = mailer();
+  const r = await checkAllDatabaseSizes(env, m.send);
+  assert.equal(r.sizes.length, 5);
+  assert.equal(m.sent.length, 1);
+  assert.match(m.sent[0].subject, /dolphin-central-knowledge is 305 MB/);
+  await checkAllDatabaseSizes(env, m.send);
+  assert.equal(m.sent.length, 1, 'same level not announced twice');
+  env.DB_TRACKER = mk(410e6); env.DB_CENTRAL = mk(455e6);
+  await checkAllDatabaseSizes(env, m.send);
+  assert.equal(m.sent.length, 2);
+  assert.match(m.sent[1].subject, /2 databases passed/);
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM usage_meter WHERE day='size-alert' AND kind LIKE 'dolphin-central-knowledge:%'").get().c, 3);
+});
+test('a database that cannot be reached is reported as unknown and does not stop the others', async () => {
+  const { env } = fakeEnv(211e6);
+  env.DB_TRACKER = { prepare: () => ({ run: async () => { throw new Error('down'); } }) };
+  env.DB_CENTRAL = { prepare: () => ({ run: async () => ({ meta: { size_after: 460e6 } }) }) };
+  const m = mailer();
+  const r = await checkAllDatabaseSizes(env, m.send);
+  assert.equal(r.sizes.find((s) => s.name === 'dolphin-email-tracker').sizeMb, null);
+  assert.equal(m.sent.length, 1);
+  assert.equal(r.sizes.find((s) => s.name === 'dip-quotes').missing, true);
+});

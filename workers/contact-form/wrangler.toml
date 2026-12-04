@@ -28,6 +28,27 @@ binding      = "DB"
 database_name = "dolphin-submissions"
 database_id  = "a5396fba-3578-4d7b-a802-8bcce711b77b"
 
+# Size watch only (size-alarm.js): the daily job runs SELECT 1 on each of these to read the database size. Nothing else is queried here.
+[[d1_databases]]
+binding      = "DB_TRACKER"
+database_name = "dolphin-email-tracker"
+database_id  = "c5d5f1bf-202d-482a-9575-21d1f6723bd1"
+
+[[d1_databases]]
+binding      = "DB_CENTRAL"
+database_name = "dolphin-central-knowledge"
+database_id  = "fc438771-53ef-4ea6-b9d2-a1927fe9ba68"
+
+[[d1_databases]]
+binding      = "DB_DIP"
+database_name = "dip-quotes"
+database_id  = "5f6d7d9b-061a-4dae-bc85-a51e5428c220"
+
+[[d1_databases]]
+binding      = "DB_PAPERCLIP"
+database_name = "paperclip_phase1"
+database_id  = "f6a6be5e-24fb-423c-807e-7a25ff4e76e5"
+
 # ── DEPLOYMENT INSTRUCTIONS ──────────────────────────────────────────────────
 #
 # STEP 1 — Create the D1 database (run once, copy the database_id it prints):
@@ -69,7 +90,9 @@ database_id  = "a5396fba-3578-4d7b-a802-8bcce711b77b"
 
 # Public beacons (/track/pageview, /track/event): at most 20 per minute per visitor address. This costs no D1 rows.
 # The real guard is the daily row budget in usage_meter (schema-usage-meter-v1.sql); see beacon-guard.js.
-# Optional vars: BEACON_DAILY_ROWS_WRITTEN (default 12000), BEACON_ALERT_DAILY (default 50), MCP_QUOTES_PER_DAY (default 25).
+# Optional vars: BEACON_DAILY_ROWS_WRITTEN (default 6000), BEACON_ALERT_DAILY (default 50), MCP_QUOTES_PER_DAY (default 25),
+# FORM_STORE_DAILY (stored form posts a day, default 200), FORM_NOTSAVED_EMAIL_DAILY (NOT SAVED owner emails a day, default 40),
+# FORMS_DAILY_ROWS_READ (this Worker's share of the account's daily D1 reads, default 500000; only /admin and the beacons are refused past it).
 [[ratelimits]]
 name = "BEACON_LIMIT"
 namespace_id = "1802"

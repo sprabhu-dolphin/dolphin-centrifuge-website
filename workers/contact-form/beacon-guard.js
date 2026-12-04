@@ -9,7 +9,7 @@
 //      refused beacon writes nothing and an allowed one costs a single extra row.
 // Forms and calls are never counted against the budget and never refused because of it.
 
-export const BEACON_DAILY_ROWS_DEFAULT = 12000;
+export const BEACON_DAILY_ROWS_DEFAULT = 6000;
 export const BEACON_ALERT_DAILY_DEFAULT = 50;
 export const BEACON_MAX_BODY_BYTES = 32768;
 // Rows written per beacon, worst case for each kind (D1 counts one row per index entry changed):

@@ -24,7 +24,9 @@ import {
   BEACON_ALERT_DAILY_DEFAULT, BEACON_DAILY_ROWS_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR,
   checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveDailyRows, utcDay,
 } from './beacon-guard.js';
-import { checkDatabaseSize } from './size-alarm.js';
+import { checkAllDatabaseSizes } from './size-alarm.js';
+import { takeFormStoreSlot, takeNotSavedEmailSlot, summaryEmail } from './form-guard.js';
+import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT } from './read-meter.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
 const SOURCE_RETRY_COUNT = 2;
@@ -159,12 +161,53 @@ export function stripSiteRoutePrefix(request) {
   return new Request(url.toString(), request);
 }
 
+// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 500,000 rows). Only the dashboard routes
+// (/admin*) and the two visitor beacons are ever refused when the share is used up; form posts, phone calls, the Talkroute webhook and
+// the daily lead monitor only record their reads and always run.
+const ENFORCED_READ_PATHS = (path) => path.startsWith('/admin') || path === '/track/pageview' || path === '/track/event';
+
+export async function guardedFetch(request, env, ctx) {
+  if (!env.DB) return worker.fetch(request, env, ctx);
+  const path = new URL(request.url).pathname;
+  const enforce = ENFORCED_READ_PATHS(path);
+  const meter = createReadMeter(env.DB, { budget: dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT) });
+  let refused = false;
+  const watched = {
+    add: (rows) => meter.add(rows),
+    async check() { try { await meter.check(); } catch (err) { refused = true; throw err; } },
+  };
+  const guardedEnv = { ...env, DB: meteredD1(env.DB, watched, { enforce }) };
+  const finish = () => { try { if (ctx && ctx.waitUntil) ctx.waitUntil(meter.settle()); } catch { /* the meter is a courtesy */ } };
+  try {
+    const response = await worker.fetch(request, guardedEnv, ctx);
+    // A dashboard handler may have caught the refusal and answered 500; say what happened instead.
+    if (refused && enforce && path.startsWith('/admin') && response.status >= 500) return readShareResponse();
+    return response;
+  } catch (err) {
+    if (err && err.name === 'ReadShareExhausted') return enforce && path.startsWith('/admin') ? readShareResponse() : new Response(JSON.stringify({ success: true, recorded: false, reason: 'read_share' }), { status: 200, headers: CORS_HEADERS });
+    throw err;
+  } finally {
+    finish();
+  }
+}
+
+function readShareResponse() {
+  return new Response(
+    JSON.stringify({ success: false, error: 'The dashboard has used its share of the database reads for today. Please try again after 7 PM Eastern (00:00 UTC). Leads and calls are still being saved and emailed.' }),
+    { status: 503, headers: { ...CORS_HEADERS, 'Retry-After': '3600' } }
+  );
+}
+
 export default {
   fetch(request, env, ctx) {
-    return worker.fetch(stripSiteRoutePrefix(request), env, ctx);
+    return guardedFetch(stripSiteRoutePrefix(request), env, ctx);
   },
   scheduled(controller, env, ctx) {
-    return worker.scheduled(controller, env, ctx);
+    if (!env.DB) return worker.scheduled(controller, env, ctx);
+    const meter = createReadMeter(env.DB, { budget: dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT) });
+    const guardedEnv = { ...env, DB: meteredD1(env.DB, meter, { enforce: false }) };
+    ctx.waitUntil(meter.settle());
+    return worker.scheduled(controller, guardedEnv, ctx);
   },
 };
 
@@ -895,8 +938,8 @@ async function handleScheduledLeadMonitor(controller, env) {
   }
   await alertLeadsNotEmailed(env, scheduledTime);
   try {
-    const size = await checkDatabaseSize(env, (subject, text, html) => sendLeadMonitorEmail(env, subject, text, html), { dashboardUrl: adminDashboardUrl(env) });
-    if (size.sizeMb !== null) console.log('Forms database size: ' + Math.round(size.sizeMb) + ' MB');
+    const size = await checkAllDatabaseSizes(env, (subject, text, html) => sendLeadMonitorEmail(env, subject, text, html), { dashboardUrl: adminDashboardUrl(env) });
+    console.log('Database sizes (MB): ' + size.sizes.map((x) => x.name + ' ' + (x.sizeMb === null ? 'unknown' : Math.round(x.sizeMb))).join(', '));
   } catch (err) {
     console.error('Database size check failed:', err && err.message);
   }
@@ -4304,6 +4347,24 @@ function scheduleLeadAutoGrade(ctx, env, insertResult) {
   gradeLead(env, leadId);
 }
 
+// One email a day when the form caps are reached (form-guard.js). A failure to send it is only logged.
+async function sendFormLimitSummary(env, formKind) {
+  try {
+    const mail = summaryEmail(env, formKind);
+    await sendLeadMonitorEmail(env, mail.subject, mail.text, mail.html);
+  } catch (err) {
+    console.error('Form limit summary email failed:', err && err.message);
+  }
+}
+
+// The visitor's page shows the phone number and a ready email for any 5xx answer (public/form-fallback.js).
+function formLimitResponse() {
+  return new Response(
+    JSON.stringify({ success: false, error: 'Our online form is not taking requests right now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com.' }),
+    { status: 503, headers: CORS_HEADERS }
+  );
+}
+
 async function handlePartsSubmit(request, env, ctx) {
   try {
     let body = {};
@@ -4420,7 +4481,8 @@ async function handlePartsSubmit(request, env, ctx) {
     let stored = false;
     let storedId = null;
     // Save to D1 before email so an email outage cannot lose the lead.
-    if (env.DB) {
+    // Daily cap on stored posts (form-guard.js): past it the post is not stored but the owner email still goes out, marked NOT SAVED.
+    if (env.DB && (await takeFormStoreSlot(env)) !== 'over') {
       try {
         const nameParts = splitName(name);
         const partsSummary = cleanParts.map((part) => (
@@ -4459,6 +4521,13 @@ async function handlePartsSubmit(request, env, ctx) {
       }
     }
 
+    if (!stored) {
+      const slot = await takeNotSavedEmailSlot(env);
+      if (!slot.send) {
+        if (slot.summary) await sendFormLimitSummary(env, 'parts');
+        return formLimitResponse();
+      }
+    }
     const resendResponse = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -4762,8 +4831,8 @@ async function handleFormSubmit(request, env, ctx) {
 
     let openaiEventId = null;
     let stored = false;
-    // Save to D1 before email so an email outage cannot lose the lead.
-    if (env.DB) {
+    // Save to D1 before email so an email outage cannot lose the lead. Daily cap on stored posts (form-guard.js).
+    if (env.DB && (await takeFormStoreSlot(env)) !== 'over') {
       try {
         const insertResult = await insertSubmission(env, {
           firstName,
@@ -4798,6 +4867,13 @@ async function handleFormSubmit(request, env, ctx) {
     }
 
     // ── Send standard inquiry email ──────────────────────────
+    if (!stored) {
+      const slot = await takeNotSavedEmailSlot(env);
+      if (!slot.send) {
+        if (slot.summary) await sendFormLimitSummary(env, 'contact');
+        return formLimitResponse();
+      }
+    }
     const resendResponse = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
