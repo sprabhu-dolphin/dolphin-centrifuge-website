@@ -8,16 +8,17 @@ import os from 'node:os';
 import {answerQuestion} from './engine.mjs';
 import {Knowledge,knowledgeRoot} from './knowledge.mjs';
 import {cleanTemporary,runtimeRoot} from './model.mjs';
+import {checkSchedule,CLOUD_CHECK_MS,POLL_MS} from './agent-schedule.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url)),repo=path.dirname(here),run=promisify(execFile);
 const remote='https://dolphin-central.dolphin-centrifuge.workers.dev';
 const port=4412,knowledge=new Knowledge();
 const secretsPath=path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),'DolphinCodex','secrets','central','runtime.dpapi');
 const credentialScript=`$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$b=[IO.File]::ReadAllBytes($env:CENTRAL_SECRETS_FILE);$v=[Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Write([Text.Encoding]::UTF8.GetString($v))`;
-let secrets,busy=false,polling=false,cloudMode=false,lastSeen=0,nextCloudCheck=0,ownerToken='',ownerTokenAt=0;
-// While the cloud Worker answers (hosting 'cloud') this computer has no work to claim, so it checks in every 10 minutes
-// (144 Worker requests a day) instead of every 6 seconds (14,400 a day; owner order 2026-12-04, Cloudflare daily limits).
-const CLOUD_CHECK_MS=10*60000;
+let secrets,busy=false,polling=false,cloudMode=false,lastSeen=0,ownerToken='',ownerTokenAt=0;
+// While the cloud Worker answers (hosting 'cloud') this computer has no work to claim, so it checks in every 10 minutes;
+// after a failed call it waits 12 s, 24 s ... up to 10 minutes (agent-schedule.mjs; owner orders 2026-12-04).
+const schedule=checkSchedule();
 await mkdir(runtimeRoot,{recursive:true});
 async function log(message){const p=path.join(runtimeRoot,'runtime.log');try{if((await stat(p)).size>512000){const old=await readFile(p,'utf8');await writeFile(p,old.slice(-128000));}}catch{}await appendFile(p,new Date().toISOString()+' '+message+'\n');}
 async function getSecrets(){if(secrets)return secrets;const r=await run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',credentialScript],{windowsHide:true,env:{...process.env,CENTRAL_SECRETS_FILE:secretsPath},maxBuffer:100000});secrets=JSON.parse(r.stdout);return secrets;}
@@ -52,14 +53,14 @@ server.on('error',async e=>{if(e.code==='EADDRINUSE')process.exit(0);await log('
 server.listen(port,'127.0.0.1',()=>log('Central started on local port '+port));
 
 async function poll(){
- if(polling||(cloudMode&&Date.now()<nextCloudCheck))return;polling=true;
+ if(polling||!schedule.due())return;polling=true;
  try{
-  const mode=await rpc('claim',{busy:true});lastSeen=Date.now();cloudMode=mode.hosting==='cloud';if(cloudMode){nextCloudCheck=Date.now()+CLOUD_CHECK_MS;return;}
-  await knowledge.load();const response=await rpc('claim',{busy,knowledge:{websitePages:knowledge.info.websitePages,conversations:knowledge.info.conversations,loadedAt:knowledge.info.loadedAt}});lastSeen=Date.now();
+  const mode=await rpc('claim',{busy:true});lastSeen=Date.now();cloudMode=mode.hosting==='cloud';if(cloudMode){schedule.succeeded(true);return;}
+  await knowledge.load();const response=await rpc('claim',{busy,knowledge:{websitePages:knowledge.info.websitePages,conversations:knowledge.info.conversations,loadedAt:knowledge.info.loadedAt}});lastSeen=Date.now();schedule.succeeded(false);
   if(response.job&&!busy){busy=true;const job=response.job;log('Answer started '+job.id);
    (async()=>{try{const result=await answerQuestion(job,{knowledge,onProgress:stage=>rpc('progress',{id:job.id,lease:job.lease,stage})});await rpc('complete',{id:job.id,lease:job.lease,result});await log('Answer completed '+job.id);}catch{await rpc('complete',{id:job.id,lease:job.lease,error:'Central could not finish this answer. Please try again or add more customer context.'}).catch(()=>{});await log('Answer failed '+job.id);}finally{busy=false;}})();
   }
- }catch{if(Date.now()-lastSeen>90000)await log('Waiting for the knowledge connection');}finally{polling=false;}
+ }catch{const wait=schedule.failed();await log('Waiting for the knowledge connection; next try in '+Math.round(wait/1000)+' s');}finally{polling=false;}
 }
-async function collectFeedback(){if(cloudMode)return;try{const data=await rpc('feedback');const p=path.join(knowledgeRoot,'..','Reports','CENTRAL_FEEDBACK.json');let old={items:[]};try{old=JSON.parse(await readFile(p,'utf8'));}catch{}const items=[...new Map([...old.items,...data.items].map(i=>[i.id,i])).values()].sort((a,b)=>b.createdAt-a.createdAt).slice(0,200);if(data.items.length)await writeFile(p,JSON.stringify({updatedAt:new Date().toISOString(),items},null,2));}catch{}}
-await cleanTemporary().catch(()=>{});poll();setInterval(poll,6000);setInterval(collectFeedback,60000);setInterval(()=>cleanTemporary().catch(()=>{}),3600000);
+async function collectFeedback(){if(cloudMode||!schedule.healthy())return;try{const data=await rpc('feedback');const p=path.join(knowledgeRoot,'..','Reports','CENTRAL_FEEDBACK.json');let old={items:[]};try{old=JSON.parse(await readFile(p,'utf8'));}catch{}const items=[...new Map([...old.items,...data.items].map(i=>[i.id,i])).values()].sort((a,b)=>b.createdAt-a.createdAt).slice(0,200);if(data.items.length)await writeFile(p,JSON.stringify({updatedAt:new Date().toISOString(),items},null,2));}catch{}}
+await cleanTemporary().catch(()=>{});poll();setInterval(poll,POLL_MS);setInterval(collectFeedback,60000);setInterval(()=>cleanTemporary().catch(()=>{}),3600000);
