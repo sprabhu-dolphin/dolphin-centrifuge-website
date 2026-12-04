@@ -10,7 +10,7 @@
 // Forms and calls are never counted against the budget and never refused because of it.
 
 export const BEACON_DAILY_ROWS_DEFAULT = 12000;
-export const BEACON_ALERT_DAILY_DEFAULT = 20;
+export const BEACON_ALERT_DAILY_DEFAULT = 50;
 export const BEACON_MAX_BODY_BYTES = 32768;
 // Rows written per beacon, worst case for each kind (D1 counts one row per index entry changed):
 // new pageview/event = 1 row + 3 index entries + 1 sequence row; new profile = 1 row + 1 key index + 5 index entries.
