@@ -8,7 +8,7 @@ import { pagePaths, strayRules, writeStrayRedirects } from './scripts/build-stra
 
 test('only the real Function paths run a Function: no catch-all route, no middleware', () => {
   const routes = JSON.parse(readFileSync(new URL('./public/_routes.json', import.meta.url), 'utf8'));
-  assert.deepEqual(routes.include, ['/central/api/*', '/wp-content/uploads/*', '/api/ads-attribution', '/mcp', '/mcp/*']);
+  assert.deepEqual(routes.include, ['/central/api/*', '/central/agent/*', '/wp-content/uploads/*', '/api/ads-attribution', '/mcp', '/mcp/*']);
   assert.deepEqual(routes.exclude, []);
   assert.equal(existsSync(new URL('./functions/_middleware.js', import.meta.url)), false);
 });
