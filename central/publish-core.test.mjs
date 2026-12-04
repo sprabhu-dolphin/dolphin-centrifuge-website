@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publishRelease,dailyShare,StopForToday,rowsOf,releaseId,sameSources,noRoom} from './publish-core.mjs';
+import {publishRelease,dailyShare,accountGuard,StopForToday,rowsOf,releaseId,sameSources,noRoom} from './publish-core.mjs';
 import {database,days,knowledge,release} from './publish-test-helpers.mjs';
 
 // Publish into a fresh copy, counting each step's rows read and written, as measurePublish does on Miniflare.
@@ -98,4 +98,62 @@ test('the size ceiling: a publish that would take the database past 400 MB is re
  assert.match(refused,/^Not starting release x: the knowledge database is 350\.0 MB and this adds about 59\.0 MB, which would pass the 400\.0 MB ceiling/);
  assert.match(refused,/Nothing was written\..*keep rule.*owner's yes/);
  for(const unknown of [{size:NaN,bytes:1},{size:1,bytes:NaN}])assert.match(noRoom({...unknown,ceiling,what:'the move'}),/^Not starting the move: the database size or the size of what it adds is unknown\. Nothing was written/);
+});
+
+// Round 3 (2026-12-04): the share is a hard stop, the whole account is checked, and no stop leaves a half release active.
+test('hard stop: when the live database reads far more than planned, the run stops right after the batch that reaches the share',async()=>{
+ const kb=knowledge(3000,300);
+ const plan=await measure(kb),live=database({readsPerWrite:6}),ledger={};
+ // A dry run on a copy that reads like the live one gives its total and its largest step; the share is a third of the total.
+ const dry=await measure(kb,{readsPerWrite:6}),liveTotal=[...dry.values()].reduce((a,v)=>a+v.read,0),liveStep=Math.max(...[...dry.values()].map(v=>v.read));
+ const share=Math.max(Math.ceil(liveTotal/3),liveStep*3);assert.ok(liveTotal>[...plan.values()].reduce((a,v)=>a+v.read,0)*3,'live reads far more than planned');
+ let date=1,runs=0,done=null,largestQuery=0;
+ const activeRelease=()=>JSON.parse(live.db.prepare("SELECT value FROM knowledge_meta WHERE key='active'").get()?.value||'null')?.release;
+ while(!done&&runs<30){
+  runs++;const s=dailyShare({plan,ledger,written:1e9,read:share,today:()=>'2026-12-'+String(date).padStart(2,'0')});
+  try{done=await publishRelease(async(sql,p)=>{const r=await live.query(sql,p),rows=rowsOf(r);largestQuery=Math.max(largestQuery,rows.read);s.record(rows);s.check();return r;},{kb,release,before:async step=>{s.before(step);}});}
+  catch(error){if(!(error instanceof StopForToday))throw error;assert.notEqual(activeRelease(),release,'stopped run left the new release active');date++;}
+ }
+ assert.ok(done&&!done.alreadyActive,'published after '+runs+' days');assert.ok(runs>=2,'took '+runs+' days');
+ for(const [day,d] of days(ledger))assert.ok(d.read<share+largestQuery,day+' read '+d.read+', share '+share+' + one batch '+largestQuery);
+ assert.equal(activeRelease(),release);
+ assert.equal(live.db.prepare('SELECT count(*) AS n FROM knowledge_passages_'+release).get().n,3000);
+});
+
+test('a run stopped before any step never switches the active release, and the same command finishes it',async()=>{
+ const kb=knowledge(1500),plan=await measure(kb);
+ for(const stopAt of plan.keys()){
+  if(stopAt==='schema')continue;
+  const live=database();
+  await live.query('CREATE TABLE IF NOT EXISTS knowledge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  await live.query('INSERT INTO knowledge_meta VALUES (?,?)',['active',JSON.stringify({release:'00000000000000000000',info:{sourceFiles:[{name:'OLD.json',sha256:'y'}]}})]);
+  const active=()=>JSON.parse(live.db.prepare("SELECT value FROM knowledge_meta WHERE key='active'").get().value).release;
+  await assert.rejects(publishRelease(live.query,{kb,release,before:async step=>{if(step===stopAt)throw new StopForToday('stop');}}),StopForToday);
+  assert.equal(active(),'00000000000000000000','stopped before '+stopAt);
+  const done=await publishRelease(live.query,{kb,release});
+  assert.equal(done.release,release);assert.equal(active(),release,'resumed after '+stopAt);
+ }
+});
+
+test('the whole account: a step is refused when the account would pass its limit, and an unreadable account stops the run',async()=>{
+ let total={read:4400000,written:1000},mine={read:0,written:0},clock=0,readings=0;
+ const guard=accountGuard({readAccount:async()=>{readings++;return total;},ours:()=>mine,limits:{read:4500000,written:90000},refreshMs:300000,now:()=>clock,today:()=>'2026-12-04'});
+ assert.deepEqual(await guard({read:50000,written:10}),{read:4400000,written:1000});
+ await assert.rejects(guard({read:150000,written:0}),e=>e instanceof StopForToday&&/would pass 4500000/.test(e.message));
+ // Between readings the publisher's own rows are added to the last reading.
+ mine={read:90000,written:0};await assert.rejects(guard({read:20000}),StopForToday);assert.equal(readings,1);
+ // After refreshMs the account is read again.
+ clock=300001;total={read:100000,written:0};assert.deepEqual(await guard({read:20000}),{read:100000,written:0});assert.equal(readings,2);
+ const broken=accountGuard({readAccount:async()=>{throw new Error('HTTP 500');},ours:()=>mine,limits:{read:4500000,written:90000}});
+ await assert.rejects(broken(),e=>e instanceof StopForToday&&/cannot tell whether there is room/.test(e.message));
+ const empty=accountGuard({readAccount:async()=>({read:NaN,written:0}),ours:()=>mine,limits:{read:4500000,written:90000}});
+ await assert.rejects(empty(),StopForToday);
+});
+
+test('the share itself: once today\'s rows reach it, check() and the next step both stop',()=>{
+ const ledger={},plan=new Map([['batch:0',{read:10,written:10}]]);
+ const s=dailyShare({plan,ledger,written:1000,read:500,today:()=>'2026-12-04'});
+ s.before('batch:0');s.record({read:499,written:5});assert.doesNotThrow(()=>s.check());
+ s.record({read:1,written:0});assert.throws(()=>s.check(),e=>e instanceof StopForToday&&/read 500 rows today/.test(e.message));
+ assert.throws(()=>s.before('batch:0'),StopForToday);
 });

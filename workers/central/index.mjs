@@ -2,7 +2,7 @@ import {readInquiries} from './inquiries.mjs';
 import {CloudKnowledge} from './knowledge.mjs';
 import {cloudModel} from './model.mjs';
 import {answerQuestion} from '../../central/answer-core.mjs';
-import {meteredD1,storageMeter,DAILY_ROWS_READ,LIMIT_MESSAGE} from './meter.mjs';
+import {meteredD1,storageMeter,DAILY_ROWS_READ,DAILY_ROWS_WRITTEN,LIMIT_MESSAGE} from './meter.mjs';
 const FAILURES={CENTRAL_DAILY_LIMIT:LIMIT_MESSAGE,KNOWLEDGE_INDEX_MISSING:"Central's search is being prepared. Please ask again later."};
 const SESSION_SECONDS=12*60*60, JOB_MS=30*60*1000;
 const encoder=new TextEncoder();
@@ -61,8 +61,10 @@ async function handle(request,env,library){
    if(op==='login'&&request.method==='POST'){
     const data=await body(request,1000);
     const ipHash=await sha(request.headers.get('cf-connecting-ip')||'unknown');
-    const rate=await rpc('login-attempt',{key:ipHash});if(rate.status!==200)return rate;
-    if(typeof data.password!=='string'||!equal(await sha(data.password),env.STAFF_PASSWORD_HASH))return json({error:'That staff password was not recognized.'},401);
+    // The password is checked before anything else; failures are counted in the queue object's memory, never stored.
+    const ok=typeof data.password==='string'&&equal(await sha(data.password),env.STAFF_PASSWORD_HASH);
+    const rate=await rpc('login-attempt',{key:ipHash,ok});if(rate.status!==200)return rate;
+    if(!ok)return json({error:'That staff password was not recognized.'},401);
     if(library)return json({ok:true,token:await makeSession(env.SESSION_KEY)});
     return json({ok:true},200,{'set-cookie':cookie(await makeSession(env.SESSION_KEY))});
    }
@@ -105,14 +107,24 @@ export class CentralQueue{
  }
  // Every D1 query runs through the daily share (meter.mjs).
  d1(binding){return meteredD1(binding,storageMeter(this.state.storage));}
+ // The alarm runs only while something is waiting: a queued question every second, live questions every minute, and
+ // feedback that D1 refused (kept in the object's storage until D1 takes it) once an hour.
  async alarm(){
   if(this.env.CLOUD_ENABLED==='true')await this.answerNext();
+  await this.flushFeedback();
   if(await this.clean()){
-   const jobs=await this.state.storage.list({prefix:'job:'});
-   const pending=[...jobs.values()].some(j=>j.expiresAt>Date.now()&&j.status==='queued');
-   await this.state.storage.setAlarm(Date.now()+(pending?1000:60000));
+   const now=Date.now(),jobs=[...(await this.state.storage.list({prefix:'job:'})).values()].filter(j=>j.expiresAt>now);
+   const queued=jobs.some(j=>j.status==='queued');
+   await this.state.storage.setAlarm(now+(queued?1000:jobs.length?60000:3600000));
   }
  }
+ // Feedback D1 refused (database full, daily share used): written to D1 when it takes it again, then removed here.
+ async flushFeedback(){
+  if(this.env.CLOUD_ENABLED!=='true')return;
+  const waiting=await this.state.storage.list({prefix:'feedback-pending:'});
+  for(const [key,item] of waiting){try{await this.saveFeedback(item);await this.state.storage.delete(key);}catch{return;}}
+ }
+ saveFeedback(item){return this.d1(this.env.KNOWLEDGE).prepare('INSERT OR REPLACE INTO central_feedback (id,rating,note,question,answer,source_ids,created_at) VALUES (?,?,?,?,?,?,?)').bind(item.id,item.rating,item.note,item.question,item.answer,JSON.stringify(item.sourceIds),item.createdAt).run();}
  async answerNext(){
   const storage=this.state.storage,now=Date.now();
   const job=await storage.transaction(async tx=>{
@@ -126,13 +138,21 @@ export class CentralQueue{
  }
  async fetch(request){
   const route=new URL(request.url).pathname.slice(1),data=await request.json(),now=Date.now(),storage=this.state.storage;
-  await this.schedule();
+  // Only routes that store expiring records need the cleaning alarm (round 3: a health check or a login writes nothing).
+  if(this.env.CLOUD_ENABLED!=='true'&&['ask','agent/claim','feedback'].includes(route))await this.schedule();
   if(route==='login-attempt'){
-   const key='login:'+data.key,prior=await storage.get(key),record=prior&&prior.expiresAt>now?prior:{count:0,expiresAt:now+10*60000};record.count++;await storage.put(key,record);
-   return record.count>20?json({error:'Too many sign-in attempts. Please wait ten minutes.'},429):json({ok:true});
+   // Wrong passwords are counted in this object's memory only (owner order 2026-12-04, round 3): a failed login writes
+   // nothing, so wrong logins cannot use up the day's storage writes. 20 failures from one address lock it for ten
+   // minutes, the right password included; the count is lost if the object restarts, which only resets the wait.
+   const failures=this.failures??=new Map();for(const [k,v] of failures)if(v.until<=now)failures.delete(k);
+   const record=failures.get(data.key);
+   if(record&&record.count>=20)return json({error:'Too many sign-in attempts. Please wait ten minutes.'},429);
+   if(!data.ok){const r=record||{count:0,until:now+10*60000};r.count++;failures.set(data.key,r);}
+   return json({ok:true});
   }
   if(route==='health'){
-   if(this.env.CLOUD_ENABLED==='true'){const today=await storageMeter(storage).today(),d1Today={rowsRead:today.read,rowsWritten:today.written,queries:today.queries,rowsReadLimit:DAILY_ROWS_READ};try{const kb=new CloudKnowledge(this.d1(this.env.KNOWLEDGE));await kb.load();return json({connected:!!this.env.ANTHROPIC_API_KEY,hosting:'cloud',knowledge:kb.info,d1Today});}catch(error){return json({connected:false,hosting:'cloud',knowledge:null,d1Today,...(error.message==='CENTRAL_DAILY_LIMIT'?{error:LIMIT_MESSAGE}:{})});}}
+   // The knowledge summary is kept in memory for ten minutes, so an open console's health check costs no D1 query.
+   if(this.env.CLOUD_ENABLED==='true'){const today=await storageMeter(storage).today(),d1Today={rowsRead:today.read,rowsWritten:today.written,queries:today.queries,rowsReadLimit:DAILY_ROWS_READ,rowsWrittenLimit:DAILY_ROWS_WRITTEN};try{if(!this.knowledgeInfo||now-this.knowledgeInfo.at>600000){const kb=new CloudKnowledge(this.d1(this.env.KNOWLEDGE));await kb.load();this.knowledgeInfo={at:now,info:kb.info};}return json({connected:!!this.env.ANTHROPIC_API_KEY,hosting:'cloud',knowledge:this.knowledgeInfo.info,d1Today});}catch(error){return json({connected:false,hosting:'cloud',knowledge:null,d1Today,...(error.message==='CENTRAL_DAILY_LIMIT'?{error:LIMIT_MESSAGE}:{})});}}
    const meta=await storage.get('agent');return json({connected:!!meta&&now-meta.lastSeen<90000,lastSeen:meta?.lastSeen||null,knowledge:meta?.knowledge||null});
   }
   if(route==='ask'&&this.env.CLOUD_ENABLED==='true'&&(await storageMeter(storage).today()).read>=DAILY_ROWS_READ)return json({error:LIMIT_MESSAGE},429);
@@ -166,7 +186,12 @@ export class CentralQueue{
   }
   if(route==='feedback'){
    const job=await storage.get('job:'+data.id);if(!job||job.sid!==data.sid||job.status!=='complete'||job.expiresAt<=now)return json({error:'This answer has expired.'},404);
-   if(this.env.CLOUD_ENABLED==='true'){await this.d1(this.env.KNOWLEDGE).prepare('INSERT OR REPLACE INTO central_feedback (id,rating,note,question,answer,source_ids,created_at) VALUES (?,?,?,?,?,?,?)').bind(data.id,data.rating,data.note,data.question,String(job.result?.customerAnswer||'').slice(0,4000),JSON.stringify(job.result?.sourceIds||[]),now).run();return json({ok:true});}
+   if(this.env.CLOUD_ENABLED==='true'){
+    // Feedback is never lost (R2-A F8): if D1 refuses it, it waits in this object's storage and the alarm retries hourly.
+    const item={id:data.id,rating:data.rating,note:data.note,question:data.question,answer:String(job.result?.customerAnswer||'').slice(0,4000),sourceIds:job.result?.sourceIds||[],createdAt:now};
+    try{await this.saveFeedback(item);}catch{await storage.put('feedback-pending:'+data.id,{...item,expiresAt:now+30*86400000});const alarm=await storage.getAlarm();if(alarm===null)await storage.setAlarm(now+3600000);}
+    return json({ok:true});
+   }
    await storage.put('feedback:'+data.id,{id:data.id,rating:data.rating,note:data.note,question:data.question,answer:String(job.result?.customerAnswer||'').slice(0,4000),sourceIds:job.result?.sourceIds||[],createdAt:now,expiresAt:now+24*3600000});return json({ok:true});
   }
   if(route==='agent/feedback'){

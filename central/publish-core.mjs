@@ -116,16 +116,22 @@ export const rowsOf=results=>results.reduce((t,r)=>({read:t.read+(Number(r?.meta
 // Why the largest step: the local engine counts writes as Cloudflare does but not the full-text index's own reads while
 // it inserts, which Cloudflare counts. On 2026-12-03 the two full publishes read 325,269 and 1,291,677 rows in
 // Cloudflare; on a local copy holding the same releases, each insert step of the same publish counts 1 row read.
+// Hard stop (owner order 2026-12-04, round 3): check() runs after every statement batch with D1's own counts and stops
+// the run as soon as today's rows pass the share, so the share can be passed by at most the one batch that crossed it.
 export class StopForToday extends Error{}
 export function dailyShare({plan,ledger,written,read,today=()=>new Date().toISOString().slice(0,10)}){
  const ratio={written:1.25,read:1.25},counted={written:'counted',read:'countedRead'};
  const day=()=>{const d=ledger[today()]??={written:0,read:0,counted:0};d.countedRead??=0;return d;};
  const largest=ledger._largestStep??={read:0,written:0},limits={written,read};let current=null;
+ const over=()=>{const d=day();return ['written','read'].find(kind=>d[kind]>=limits[kind]);};
+ const stop=kind=>{const d=day();return new StopForToday(`Stopped for today: the publisher has ${kind} ${d[kind]} rows today (UTC), which reaches its share of ${limits[kind]}. Run the same command after 00:00 UTC to continue.`);};
  return {
   day,
   record(rows){const d=day();d.written+=rows.written;d.read+=rows.read;if(current){current.read+=rows.read;current.written+=rows.written;largest.read=Math.max(largest.read,current.read);largest.written=Math.max(largest.written,current.written);}},
+  check(){const kind=over();if(kind)throw stop(kind);},
   before(step){
    const d=day(),planned=plan.get(step)||{read:0,written:0},need={};
+   const kind=over();if(kind)throw stop(kind);
    for(const kind of ['written','read']){
     if(d[counted[kind]]>0)ratio[kind]=Math.max(ratio[kind],1.25,1.1*d[kind]/d[counted[kind]]);
     need[kind]=Math.max(Math.ceil((planned[kind]||0)*ratio[kind]),kind==='read'?Math.ceil(largest.read*1.25):0);
@@ -133,7 +139,27 @@ export function dailyShare({plan,ledger,written,read,today=()=>new Date().toISOS
    }
    for(const kind of ['written','read'])if(d[kind]+need[kind]>limits[kind])throw new StopForToday(`Stopped for today before ${step}: about ${need[kind]} more rows ${kind} would pass the share of ${limits[kind]} (${d[kind]} ${kind} today, UTC). Run the same command after 00:00 UTC to continue.`);
    d.counted+=planned.written||0;d.countedRead+=planned.read||0;current={read:0,written:0};
+   return need;
   }
+ };
+}
+
+// The whole account's rows today (all databases, all callers), read from Cloudflare's analytics, not from the database.
+// readAccount() gives {read,written} for the UTC day; ours() gives the publisher's own rows today from its ledger. The
+// reading is refreshed every refreshMs (analytics lag a few minutes); in between, the publisher's own rows since the
+// reading are added to it. A step is refused when the account would pass `limits`; an unreadable account stops the run.
+export function accountGuard({readAccount,ours,limits,refreshMs=300000,now=Date.now,today=()=>new Date().toISOString().slice(0,10)}){
+ let last=null;
+ return async(need={read:0,written:0})=>{
+  const mine=ours();
+  if(!last||last.day!==today()||now()-last.at>refreshMs){
+   let total=null;try{total=await readAccount();}catch{}
+   if(!total||!Number.isFinite(total.read)||!Number.isFinite(total.written))throw new StopForToday("Stopped: Cloudflare did not return the account's database rows for today, so the publisher cannot tell whether there is room. Nothing more was written. Run the same command again later.");
+   last={at:now(),day:today(),total,mine:{read:mine.read,written:mine.written}};
+  }
+  const estimate={read:last.total.read+Math.max(0,mine.read-last.mine.read),written:last.total.written+Math.max(0,mine.written-last.mine.written)};
+  for(const kind of ['read','written'])if(estimate[kind]+(need[kind]||0)>limits[kind])throw new StopForToday(`Stopped before the next step: the whole account has ${kind} about ${estimate[kind]} database rows today (UTC) and the step needs about ${need[kind]||0} more, which would pass ${limits[kind]} for the account. Run the same command after 00:00 UTC to continue.`);
+  return estimate;
  };
 }
 

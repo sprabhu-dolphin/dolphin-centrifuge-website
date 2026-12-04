@@ -16,10 +16,11 @@ test('the built sitemap omits registered pages and Central retains HTML and stat
  assert.match(await readFile(new URL('_headers',root),'utf8'),/\/central\/\*[\s\S]*X-Robots-Tag: noindex, nofollow/);
 });
 test('Central API success, rejected auth, and upstream failure all carry noindex and no-store',async()=>{
- const original=globalThis.fetch;
- try{for(const status of [200,401,503]){
-  globalThis.fetch=async()=>{if(status===503)throw new Error('offline');return new Response('{}',{status});};
-  const response=await onRequest({request:new Request('https://dolphincentrifuge.com/central/api/health')});
+ for(const status of [200,401,503]){
+  const CENTRAL={fetch:async()=>{if(status===503)throw new Error('offline');return new Response('{}',{status});}};
+  const response=await onRequest({request:new Request('https://dolphincentrifuge.com/central/api/health',{headers:{cookie:'central_session=x'}}),env:{CENTRAL}});
   assert.equal(response.status,status);assert.equal(response.headers.get('x-robots-tag'),'noindex, nofollow');assert.equal(response.headers.get('cache-control'),'no-store');
- }}finally{globalThis.fetch=original;}
+ }
+ const unsigned=await onRequest({request:new Request('https://dolphincentrifuge.com/central/api/health'),env:{}});
+ assert.equal(unsigned.status,401);assert.equal(unsigned.headers.get('x-robots-tag'),'noindex, nofollow');assert.equal(unsigned.headers.get('cache-control'),'no-store');
 });

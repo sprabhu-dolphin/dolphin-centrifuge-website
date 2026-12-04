@@ -1,18 +1,20 @@
-// The laptop agent's address under our own domain: /central/agent/<op> goes to the Central Worker's /agent/<op>
-// through the Pages service binding CENTRAL (public workers.dev address only while the binding is not set).
-// The Worker itself checks the agent's bearer token; this only forwards it.
+// The laptop agent's address under our own domain: /central/agent/<op> goes to the Central Worker's /agent/<op> through
+// the Pages service binding CENTRAL. The Worker checks the agent's bearer token; a call without one is answered here,
+// without calling the Worker (round 3, 2026-12-04).
+const PRIVATE={'cache-control':'no-store','x-robots-tag':'noindex, nofollow'};
 export async function onRequest(context){
  const url=new URL(context.request.url),op=url.pathname.replace(/^\/central\/agent\/?/,'');
- if(!/^[a-z-]{1,40}$/.test(op))return Response.json({error:'Not found'},{status:404,headers:{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'}});
+ if(!/^[a-z-]{1,40}$/.test(op))return Response.json({error:'Not found'},{status:404,headers:{...PRIVATE,'x-central-route':'function'}});
+ if(!/^Bearer\s/.test(context.request.headers.get('authorization')||''))return Response.json({error:'Unauthorized'},{status:401,headers:{...PRIVATE,'x-central-route':'function'}});
+ const central=context.env&&context.env.CENTRAL&&typeof context.env.CENTRAL.fetch==='function'?context.env.CENTRAL:null;
+ if(!central)return Response.json({error:'Central is temporarily unavailable. Please try again.'},{status:503,headers:{...PRIVATE,'x-central-route':'none'}});
  const headers=new Headers();
  for(const name of ['content-type','authorization']){const v=context.request.headers.get(name);if(v)headers.set(name,v);}
- const request=new Request('https://dolphin-central.dolphin-centrifuge.workers.dev/agent/'+op+url.search,{method:context.request.method,headers,body:['GET','HEAD'].includes(context.request.method)?undefined:await context.request.arrayBuffer(),redirect:'manual'});
- const central=context.env&&context.env.CENTRAL&&typeof context.env.CENTRAL.fetch==='function'?context.env.CENTRAL:null;
+ const request=new Request('https://dolphin-central.internal/agent/'+op+url.search,{method:context.request.method,headers,body:['GET','HEAD'].includes(context.request.method)?undefined:await context.request.arrayBuffer(),redirect:'manual'});
  let response;
- try{response=central?await central.fetch(request):await fetch(request);}catch{response=Response.json({error:'Central is temporarily unavailable. Please try again.'},{status:503});}
+ try{response=await central.fetch(request);}catch{response=Response.json({error:'Central is temporarily unavailable. Please try again.'},{status:503});}
  const result=new Response(response.body,response);
- result.headers.set('cache-control','no-store');
- result.headers.set('x-robots-tag','noindex, nofollow');
- result.headers.set('x-central-route',central?'binding':'public');
+ for(const [k,v] of Object.entries(PRIVATE))result.headers.set(k,v);
+ result.headers.set('x-central-route','binding');
  return result;
 }

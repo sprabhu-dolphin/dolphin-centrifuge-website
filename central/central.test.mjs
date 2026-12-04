@@ -81,3 +81,20 @@ test('inquiries require staff auth, exclude deleted records, paginate and expose
   assert.equal(sql.prepare('SELECT count(*) AS n FROM submissions').get().n,28);
  }finally{sql.close();}
 });
+
+// Round 3 (2026-12-04): a wrong login writes nothing; health writes nothing.
+test('wrong passwords are counted in memory only: no storage write, no alarm, and 20 failures lock that address for ten minutes',async()=>{
+ const {storage,env}=await setup();
+ const login=(password,ip='203.0.113.9')=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json','cf-connecting-ip':ip},body:JSON.stringify({password})}),env);
+ for(let i=0;i<20;i++)assert.equal((await login('wrong-'+i)).status,401);
+ assert.equal(storage.map.size,0,'a failed login wrote to storage');assert.equal(storage.alarm,null,'a failed login armed an alarm');
+ assert.equal((await login('wrong-again')).status,429);
+ assert.equal((await login('test-only-password')).status,429,'the right password is refused while the address is locked');
+ assert.equal((await login('test-only-password','198.51.100.4')).status,200,'another address signs in');
+ assert.equal(storage.map.size,0);assert.equal(storage.alarm,null);
+});
+test('a signed-in health check writes nothing and arms no alarm',async()=>{
+ const {storage,env}=await setup(),token=await makeSession(env.SESSION_KEY);
+ for(let i=0;i<5;i++)assert.equal((await request(env,'/central/api/health',{token})).status,200);
+ assert.equal(storage.map.size,0);assert.equal(storage.alarm,null);
+});

@@ -64,4 +64,7 @@ $('refresh-inquiries').addEventListener('click',()=>loadInquiries());
 $('inquiry-region').addEventListener('change',()=>loadInquiries());
 $('older-inquiries').addEventListener('click',()=>loadInquiries(true));
 $('reconnect').addEventListener('click',()=>{clearConversation();workflow='reconnect';$('reconnect').setAttribute('aria-pressed','true');$('inquiry-panel').hidden=true;$('latest-notes').hidden=false;$('context-details').open=true;$('workflow-help').textContent='Start with the old email or quote, then add your latest call notes. Central will help you pick up the conversation from there.';$('question').value='Help me reconnect with this existing customer. Draft a short, natural follow-up based on the earlier discussion and latest notes. Do not assume the old need, price or availability is still current.';$('context').focus();});
-start();setInterval(()=>{if(!$('desk').hidden)health();},60000);
+// Round 3 (2026-12-04): an open tab checks Central only while it is visible and at most every five minutes, so a tab left
+// open costs almost nothing; a hidden tab that comes back checks once if the last check is older than five minutes.
+let lastHealth=Date.now();const quietHealth=()=>{if($('desk').hidden||document.visibilityState!=='visible'||Date.now()-lastHealth<290000)return;lastHealth=Date.now();health();};
+start();setInterval(quietHealth,300000);document.addEventListener('visibilitychange',quietHealth);

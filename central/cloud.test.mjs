@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {CloudKnowledge,queryTerms} from '../workers/central/knowledge.mjs';
 import {CentralQueue} from '../workers/central/index.mjs';
 import {cloudModel,validate} from '../workers/central/model.mjs';
-import {meteredD1,storageMeter,usageKey,DAILY_ROWS_READ,LIMIT_MESSAGE} from '../workers/central/meter.mjs';
+import {meteredD1,storageMeter,usageKey,DAILY_ROWS_READ,DAILY_ROWS_WRITTEN,LIMIT_MESSAGE} from '../workers/central/meter.mjs';
 import {buildSearchIndex,POSTINGS_TABLE} from './search-index.mjs';
 function database(){
  const sql=new DatabaseSync(':memory:');sql.exec("CREATE TABLE knowledge_meta (key TEXT PRIMARY KEY,value TEXT); CREATE VIRTUAL TABLE knowledge_search USING fts5(release UNINDEXED,id UNINDEXED,title,heading,text,url UNINDEXED,kind UNINDEXED,date UNINDEXED,tokenize='porter unicode61');");
@@ -65,12 +65,12 @@ test('model adapter rejects truncation and invalid source IDs without exposing s
 
 const rpcOf=queue=>(route,data={})=>queue.fetch(new Request('https://internal/'+route,{method:'POST',body:JSON.stringify(data)}));
 test('the meter adds the row counts D1 reports and stops before the query that would pass the daily share',async()=>{
- const storage=new Storage(),meter=storageMeter(storage);let calls=0;
- const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[{v:1}],meta:{rows_read:400000,rows_written:2}};},async run(){calls++;return {meta:{rows_read:1,rows_written:3}};}})};
+ const storage=new Storage(),meter=storageMeter(storage),R=DAILY_ROWS_READ*4/15;let calls=0;
+ const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[{v:1}],meta:{rows_read:R,rows_written:2}};},async run(){calls++;return {meta:{rows_read:1,rows_written:3}};}})};
  const db=meteredD1(fake,meter);
  assert.deepEqual(await db.prepare('SELECT 1').bind(1).first(),{v:1});await db.prepare('SELECT 1').all();await db.prepare('INSERT').run();
- assert.deepEqual(await meter.today(),{read:800001,written:7,queries:3,expiresAt:(await storage.get(usageKey())).expiresAt});
- await db.prepare('SELECT 1').all();await db.prepare('SELECT 1').all();assert.equal((await meter.today()).read,1600001);
+ assert.deepEqual(await meter.today(),{read:2*R+1,written:7,queries:3,expiresAt:(await storage.get(usageKey())).expiresAt});
+ await db.prepare('SELECT 1').all();await db.prepare('SELECT 1').all();assert.equal((await meter.today()).read,4*R+1);
  await assert.rejects(db.prepare('SELECT 1').all(),/CENTRAL_DAILY_LIMIT/);assert.equal(calls,5,'no D1 call once the share is used');
 });
 test('at the daily share Central refuses new questions and fails a queued one with one plain line, reading nothing',async()=>{
@@ -82,7 +82,7 @@ test('at the daily share Central refuses new questions and fails a queued one wi
   await storage.put(usageKey(),{read:DAILY_ROWS_READ,written:0,queries:1,expiresAt:Date.now()+86400000});
   const refused=await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]});assert.equal(refused.status,429);assert.equal((await refused.json()).error,LIMIT_MESSAGE);
   await queue.alarm();const result=await (await rpc('result',{sid:'s',id})).json();assert.equal(result.status,'failed');assert.equal(result.error,LIMIT_MESSAGE);
-  const health=await (await rpc('health')).json();assert.equal(health.d1Today.rowsReadLimit,1500000);assert.equal(health.error,LIMIT_MESSAGE);
+  const health=await (await rpc('health')).json();assert.equal(health.d1Today.rowsReadLimit,DAILY_ROWS_READ);assert.equal(health.error,LIMIT_MESSAGE);
   assert.equal(reads,0);
  }finally{sql.close();}
 });
@@ -97,4 +97,35 @@ test('a release without a search index: the answer says search is being prepared
   assert.equal(result.status,'failed');assert.equal(result.error,"Central's search is being prepared. Please ask again later.");
   assert.equal(seen.length,2,seen.join(' | '));assert.equal((await storageMeter(storage).today()).queries,2);
  }finally{globalThis.fetch=original;sql.close();}
+});
+
+// Round 3 (2026-12-04): feedback is never lost; the health check reads the knowledge once per ten minutes.
+test('feedback D1 refuses waits in the object and reaches D1 on a later alarm',async()=>{
+ const {sql,db}=database(),storage=new Storage();let refuse=true;
+ const flaky={prepare(q){const s=db.prepare(q);return {bind(...v){s.bind(...v);return this;},all:()=>s.all(),first:()=>s.first(),async run(){if(refuse&&/central_feedback/.test(q))throw new Error('D1_ERROR: database full');return s.run();}};}};
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:flaky}),rpc=(route,data={})=>queue.fetch(new Request('https://internal/'+route,{method:'POST',body:JSON.stringify(data)}));
+ try{
+  await storage.put('job:j1',{id:'j1',sid:'s',status:'complete',expiresAt:Date.now()+600000,result:{customerAnswer:'Answer',sourceIds:['fact']}});
+  assert.equal((await rpc('feedback',{sid:'s',id:'j1',rating:'useful',note:'Kept',question:'diesel'})).status,200);
+  assert.equal((await storage.get('feedback-pending:j1')).note,'Kept');assert.ok(storage.nextAlarm>Date.now()+3000000,'retry in about an hour');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM central_feedback').get().n,0);
+  refuse=false;await queue.alarm();
+  assert.equal(sql.prepare('SELECT note FROM central_feedback WHERE id=?').get('j1').note,'Kept');
+  assert.equal(await storage.get('feedback-pending:j1'),undefined);
+ }finally{sql.close();}
+});
+test('health keeps the knowledge summary for ten minutes, so repeated checks run no D1 query',async()=>{
+ const {sql,db}=database(),storage=new Storage();
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:db,ANTHROPIC_API_KEY:'synthetic-test-key'}),rpc=route=>queue.fetch(new Request('https://internal/'+route,{method:'POST',body:'{}'}));
+ try{
+  const first=await (await rpc('health')).json();assert.equal(first.knowledge.hosting,'cloud');const queries=(await (await rpc('health')).json()).d1Today.queries;assert.ok(queries>0,'the first check read the knowledge');
+  for(let i=0;i<5;i++)assert.equal((await (await rpc('health')).json()).d1Today.queries,queries);
+  assert.equal(storage.nextAlarm,null,'health armed an alarm');
+ }finally{sql.close();}
+});
+test('the meter also stops once Central has written its daily share of rows',async()=>{
+ const storage=new Storage(),meter=storageMeter(storage);let calls=0;
+ const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[],meta:{rows_read:1,rows_written:0}};},async run(){calls++;return {meta:{rows_read:0,rows_written:DAILY_ROWS_WRITTEN}};}})};
+ const db=meteredD1(fake,meter);await db.prepare('INSERT').run();
+ await assert.rejects(db.prepare('SELECT 1').all(),/CENTRAL_DAILY_LIMIT/);assert.equal(calls,1);
 });
