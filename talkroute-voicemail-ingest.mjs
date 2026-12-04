@@ -17,7 +17,10 @@ const defaultClientPath = path.join(gcloudDir, 'dolphin-ga4-gtm-readonly-codex-o
 const defaultTokenPath = path.join(gcloudDir, 'dolphin-gmail-readonly-token.json');
 const defaultScope = 'https://www.googleapis.com/auth/gmail.readonly';
 const defaultQuery = 'from:voicemail@talkroute.com newer_than:30d';
-const defaultWorkerUrl = 'https://dolphin-contact-form.dolphin-centrifuge.workers.dev';
+// The site's own domain (Cloudflare routes dolphincentrifuge.com/_f/* to the contact Worker). The workers.dev address is the
+// fallback, used only when the first address is unreachable or a Cloudflare rule answers instead of the Worker.
+const defaultWorkerUrl = 'https://dolphincentrifuge.com/_f';
+const fallbackWorkerUrl = 'https://dolphin-contact-form.dolphin-centrifuge.workers.dev';
 
 function usage() {
   console.log(`Talkroute voicemail ingestion
@@ -461,7 +464,7 @@ async function ingest(args) {
   const adminToken = args['admin-token'] || process.env.DOLPHIN_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD;
   if (!adminToken) throw new Error('Missing dashboard admin token. Set DOLPHIN_ADMIN_PASSWORD or pass --admin-token.');
   const workerUrl = String(args['worker-url'] || defaultWorkerUrl).replace(/\/$/, '');
-  const res = await fetch(`${workerUrl}/admin/calls/ingest`, {
+  const postIngest = (base) => fetch(`${base}/admin/calls/ingest`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${adminToken}`,
@@ -469,6 +472,18 @@ async function ingest(args) {
     },
     body: JSON.stringify({ calls }),
   });
+  let res;
+  try {
+    res = await postIngest(workerUrl);
+    // A Cloudflare rule answers with an HTML page; the Worker always answers JSON.
+    if (!args['worker-url'] && res.status >= 400 && !/json/i.test(res.headers.get('content-type') || '')) {
+      throw new Error(`blocked before the Worker (${res.status})`);
+    }
+  } catch (err) {
+    if (args['worker-url']) throw err;
+    console.error(`Site address failed (${err.message}); retrying on the workers.dev address.`);
+    res = await postIngest(fallbackWorkerUrl);
+  }
   const text = await res.text();
   let json;
   try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
