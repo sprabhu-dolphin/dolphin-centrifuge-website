@@ -8,7 +8,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+// When the page layout imports this module it runs from a bundled chunk, so
+// import.meta.url no longer sits in config/; fall back to the build's cwd.
+const moduleRoot = fileURLToPath(new URL('..', import.meta.url));
+const root = existsSync(path.join(moduleRoot, 'config', 'sitemap-lastmod.mjs')) ? moduleRoot : process.cwd();
 
 function git(args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -53,4 +56,12 @@ export function lastmodForUrl(url) {
     if (lastCommitDates.has(file)) return lastCommitDates.get(file);
   }
   return undefined;
+}
+
+// The same last change as a plain day (YYYY-MM-DD) for Article dateModified in
+// the page JSON-LD. UTC day, so it is always the day part of the sitemap
+// <lastmod> for that URL. Undefined when no date is known; never a filler date.
+export function lastModifiedDayForUrl(url) {
+  const lastmod = lastmodForUrl(url);
+  return lastmod ? new Date(lastmod).toISOString().slice(0, 10) : undefined;
 }

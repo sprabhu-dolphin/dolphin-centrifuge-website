@@ -332,6 +332,50 @@ const normalizePersonNode = (node: Record<string, any>) => {
 };
 
 /**
+ * Gives the page's own Article nodes (top-level schemas and @graph members;
+ * nested cited works are left alone) the two fields they lack:
+ *  - dateModified: the page source's last git change (config/sitemap-lastmod.mjs,
+ *    the same date as the sitemap <lastmod>); nothing when that date is unknown.
+ *  - mainEntityOfPage: the page's own "<canonical>#webpage" node when the page
+ *    ships one, otherwise an inline WebPage for the canonical URL.
+ * A value already written on the page always wins and is never changed.
+ * Known weakness, kept on purpose: the git date moves whenever a sitewide sweep
+ * commit touches a page (wording sweeps across 30 to 140+ pages), so it is the
+ * last source change, not always the last real content review. The sitemap
+ * lastmod has the same weakness; keeping the two equal is deliberate.
+ */
+export const addArticlePageFields = (
+  schemas: Record<string, any>[],
+  canonical: string,
+  dateModified: string | undefined,
+): Record<string, any>[] => {
+  const webPageId = `${canonical}#webpage`;
+  const hasWebPageNode = (value: any): boolean => {
+    if (Array.isArray(value)) return value.some(hasWebPageNode);
+    if (!isPlainObject(value)) return false;
+    if (value['@id'] === webPageId && schemaTypes(value).some((type) => /Page$/.test(type))) return true;
+    return Object.values(value).some(hasWebPageNode);
+  };
+  const mainEntityOfPage = hasWebPageNode(schemas)
+    ? { '@id': webPageId }
+    : { '@type': 'WebPage', '@id': canonical };
+  const fill = (node: any): any => {
+    if (!isPlainObject(node) || !schemaTypes(node).includes('Article')) return node;
+    const filled = { ...node };
+    if (dateModified && !hasSchemaValue(filled.dateModified)) filled.dateModified = dateModified;
+    if (!hasSchemaValue(filled.mainEntityOfPage)) filled.mainEntityOfPage = mainEntityOfPage;
+    return filled;
+  };
+  // A page may pass a nested array of schemas; those entries are still top level.
+  const fillTop = (schema: any): any => {
+    if (Array.isArray(schema)) return schema.map(fillTop);
+    const top = fill(schema);
+    return Array.isArray(top?.['@graph']) ? { ...top, '@graph': top['@graph'].map(fill) } : top;
+  };
+  return schemas.map(fillTop);
+};
+
+/**
  * Walks a schema tree and pins the two site entities together:
  *  - every "Sanjay Prabhu" Person node gets the canonical name, MSME suffix
  *    and @id, so all author nodes resolve to one person;

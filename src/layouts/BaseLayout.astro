@@ -6,7 +6,9 @@ import StickyMobileCTA from '../components/StickyMobileCTA.astro';
 import Lightbox from '../components/Lightbox.astro';
 import Statcounter from '@statcounter/astro';
 import { buildOpenAiAdsBootstrap } from '../lib/openaiAds.mjs';
+import { lastModifiedDayForUrl } from '../../config/sitemap-lastmod.mjs';
 import {
+  addArticlePageFields,
   dolphinOrganizationJsonLd,
   remanufacturingServiceJsonLd,
   hasSchemaValue,
@@ -1037,10 +1039,16 @@ allSchemas.push(remanufacturingServiceJsonLd);
 const searchNormalizedSchemas = normalizeSearchSchema(allSchemas) || [];
 // Pin every "Sanjay Prabhu" Person and every Dolphin publisher/seller reference
 // to the two canonical @id entities.
-const normalizedSchemas = (Array.isArray(searchNormalizedSchemas)
-  ? searchNormalizedSchemas
-  : [searchNormalizedSchemas]
-).map((schema: any) => linkSiteEntities(schema));
+// Article nodes lacking dateModified / mainEntityOfPage get the page's last git
+// change (same day as the sitemap lastmod) and its WebPage reference.
+const normalizedSchemas = addArticlePageFields(
+  (Array.isArray(searchNormalizedSchemas)
+    ? searchNormalizedSchemas
+    : [searchNormalizedSchemas]
+  ).map((schema: any) => linkSiteEntities(schema)),
+  canonical,
+  lastModifiedDayForUrl(canonical),
+);
 ---
 
 <!doctype html>
