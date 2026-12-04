@@ -26,7 +26,9 @@ const { page } = Astro.props;
                 <tbody>
                   {block.rows.map((row) => (
                     <tr class="border-b border-gray-200">
-                      {row.map((cell) => <td class="px-3 py-2 text-text align-top">{cell}</td>)}
+                      {row.map((cell, i) => i === 0
+                        ? <th scope="row" class="px-3 py-2 text-text align-top">{cell}</th>
+                        : <td class="px-3 py-2 text-text align-top">{cell}</td>)}
                     </tr>
                   ))}
                 </tbody>

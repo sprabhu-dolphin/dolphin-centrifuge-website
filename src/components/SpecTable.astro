@@ -221,13 +221,23 @@ const cells = rows.map((row, index) => {
   <tbody>
     {cells.map((cell) => (
       <tr class:list={cell.rowClass || undefined}>
-        <td class:list={cell.labelClass || undefined}>
-          {cell.row.labelHtml
-            ? (cell.row.strongLabel
-                ? <strong set:html={cell.row.labelHtml} />
-                : <Fragment set:html={cell.row.labelHtml} />)
-            : (cell.row.strongLabel ? <strong>{cell.row.label}</strong> : cell.row.label)}
-        </td>
+        {headings ? (
+          <td class:list={cell.labelClass || undefined}>
+            {cell.row.labelHtml
+              ? (cell.row.strongLabel
+                  ? <strong set:html={cell.row.labelHtml} />
+                  : <Fragment set:html={cell.row.labelHtml} />)
+              : (cell.row.strongLabel ? <strong>{cell.row.label}</strong> : cell.row.label)}
+          </td>
+        ) : (
+          <th scope="row" class:list={cell.labelClass || undefined}>
+            {cell.row.labelHtml
+              ? (cell.row.strongLabel
+                  ? <strong set:html={cell.row.labelHtml} />
+                  : <Fragment set:html={cell.row.labelHtml} />)
+              : (cell.row.strongLabel ? <strong>{cell.row.label}</strong> : cell.row.label)}
+          </th>
+        )}
         <td class:list={cell.valueClass || undefined}>
           {cell.html !== undefined
             ? (cell.row.strongValue

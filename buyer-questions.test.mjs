@@ -76,7 +76,7 @@ test('every page is the list: built text equals the data, FAQ JSON-LD carries th
     sections.forEach((markup, i) => {
       const section = page.sections[i];
       assert.equal(plain(markup.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/)[1]), section.heading, `${page.path} h2 ${i}`);
-      const shown = [...markup.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>|<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => (m[1] !== undefined ? plain(m[1]) : [...m[2].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((c) => plain(c[1])).join(' | ')));
+      const shown = [...markup.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>|<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => (m[1] !== undefined ? plain(m[1]) : [...m[2].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => plain(c[1])).join(' | ')));
       const expected = section.blocks.flatMap((b) => (b.type === 'table' ? b.rows.map((r) => r.join(' | ')) : [b.text]));
       assert.deepEqual(shown, expected, `${page.path} answer ${i}`);
     });

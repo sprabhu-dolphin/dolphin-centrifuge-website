@@ -489,6 +489,7 @@ const breadcrumbs = [
   .prose-dolphin p a:hover,
   .prose-dolphin li a:hover,
   .prose-dolphin td a:hover,
+  .prose-dolphin th[scope="row"] a:hover,
   .prose-dolphin blockquote a:hover,
   .prose-dolphin h2 a:hover,
   .prose-dolphin h3 a:hover,
@@ -535,8 +536,12 @@ const breadcrumbs = [
     border: 1px solid #e5e7eb;
   }
 
+  /* Label cells of spec tables are real row headers (th scope="row") that look like the td they replaced.
+     The two used-Alfa tables already had th scope="row" cells that show as navy header cells (the cascade beat
+     their own text-navy classes). They carry .navy-row-headers so that look stays exactly as it was. */
   .prose-dolphin thead th,
-  .prose-dolphin th {
+  .prose-dolphin th:not([scope="row"]),
+  .prose-dolphin table.navy-row-headers th[scope="row"] {
     background-color: var(--color-navy);
     color: white;
     font-weight: 600;
@@ -547,12 +552,14 @@ const breadcrumbs = [
     letter-spacing: 0.03em;
   }
 
-  .prose-dolphin td {
+  .prose-dolphin td,
+  .prose-dolphin table:not(.navy-row-headers) th[scope="row"] {
     padding: 0.5rem 0.875rem;
     border-bottom: 1px solid #e5e7eb;
   }
 
-  .prose-dolphin tbody tr:nth-child(even) td {
+  .prose-dolphin tbody tr:nth-child(even) td,
+  .prose-dolphin table:not(.navy-row-headers) tbody tr:nth-child(even) th[scope="row"] {
     background-color: var(--color-light-bg);
   }
 
