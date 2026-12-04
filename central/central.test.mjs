@@ -18,7 +18,8 @@ class MemoryStorage{
  async getAlarm(){return this.alarm;}
  async setAlarm(v){this.alarm=v;}
 }
-async function setup(){const storage=new MemoryStorage(),queue=new CentralQueue({storage},{});const env={AGENT_TOKEN:'test-only-agent',SESSION_KEY:'test-only-session',STAFF_PASSWORD_HASH:await sha('test-only-password'),CENTRAL_QUEUE:{idFromName:()=>'',get:()=>queue}};return {storage,queue,env};}
+// The Worker and its Durable Object share one environment, as in Cloudflare (inquiries are read inside the object).
+async function setup(){const storage=new MemoryStorage(),env={AGENT_TOKEN:'test-only-agent',SESSION_KEY:'test-only-session',STAFF_PASSWORD_HASH:await sha('test-only-password')},queue=new CentralQueue({storage},env);env.CENTRAL_QUEUE={idFromName:()=>'',get:()=>queue};return {storage,queue,env};}
 async function request(env,url,{method='GET',data,token,agent=false,origin='https://dolphincentrifuge.com'}={}){const headers={};if(token)headers.cookie='central_session='+token;if(agent)headers.authorization='Bearer '+env.AGENT_TOKEN;if(method==='POST'){headers.origin=origin;headers['content-type']='application/json';}return worker.fetch(new Request('https://example.test'+url,{method,headers,body:data?JSON.stringify(data):method==='POST'?'{}':undefined}),env);}
 
 test('signed sessions reject changes, wrong keys and expiration',async()=>{const t=await makeSession('fixture-key','person',1000);assert.equal((await readSession(t,'fixture-key',2000)).sid,'person');assert.equal(await readSession(t+'x','fixture-key',2000),null);assert.equal(await readSession(t,'wrong-key',2000),null);assert.equal(await readSession(t,'fixture-key',13*3600000),null);});

@@ -1,21 +1,24 @@
 // Private D1 retrieval. No NAS, local filesystem, public bucket or browser key.
-// Searches read the release's ranked search index (central/search-index.mjs): one small knowledge_postings row per
-// query word and one row per passage returned, instead of the FTS5 query below, which reads every passage holding any
-// query word (32k to 51k rows a search, owner order 2026-12-03). A release published without an index keeps the FTS5 path.
+// Searches read only the release's ranked search index (central/search-index.mjs): one small knowledge_postings row per
+// query word and one row per passage returned. There is no full-text fallback (owner order 2026-12-04, after full-table
+// FTS5 searches used up the account's free D1 reads on 2026-12-03): a release without an index answers nothing and
+// reads nothing more than the two meta rows that say so.
 import {porterStem,bucketOf} from '../../central/stem.mjs';
 const stop=new Set('the a an and or of in for to from on with is are it this that we you our your can could would please about have has be as at by what how which do does will need want thank thanks regards hello hi information request question customer company name dolphin centrifuge centrifuges draft response helpful using supplied only most important'.split(' '));
 export function queryTerms(text){return [...new Set((String(text).toLowerCase().replace(/\buco\b/g,'used cooking oil').replace(/\bfuel\b/g,'fuel diesel').match(/[a-z0-9]+/g)||[]).filter(t=>t.length>1&&!stop.has(t)))].slice(0,32);}
 export class CloudKnowledge{
- constructor(db){this.db=db;this.release='';this.info=null;this.writing=null;this.index=undefined;this.postings=new Map();}
+ constructor(db){this.db=db;this.release='';this.info=null;this.writing=null;this.index=null;this.postings=new Map();}
  async load(){if(this.release)return;const row=await this.db.prepare("SELECT value FROM knowledge_meta WHERE key='active'").first();if(!row)throw new Error('KNOWLEDGE_UNAVAILABLE');const data=JSON.parse(row.value);this.release=data.release;this.info=data.info;}
  async search(query,{limit=12,kind}={}){
   await this.load();const terms=queryTerms(query);if(!terms.length)return [];
   const index=await this.searchIndex(),top=Math.min(limit*3,60);
-  const rows=index?await this.indexedSearch(index,terms,kind,top):await this.ftsSearch(terms,kind,top);
+  if(!index)throw new Error('KNOWLEDGE_INDEX_MISSING');
+  const rows=await this.indexedSearch(index,terms,kind,top);
   const counts=new Map();return rows.filter(d=>{const count=counts.get(d.url)||0;counts.set(d.url,count+1);return count<3;}).slice(0,limit);
  }
  async searchIndex(){
-  if(this.index===undefined){const row=await this.db.prepare('SELECT value FROM knowledge_meta WHERE key=?').bind('search:'+this.release).first();const index=row?JSON.parse(row.value):null;this.index=index?.version===1?index:null;}
+  // One read per answer, shared by the searches it runs at the same time.
+  this.index??=this.db.prepare('SELECT value FROM knowledge_meta WHERE key=?').bind('search:'+this.release).first().then(row=>{const index=row?JSON.parse(row.value):null;return index?.version===1?index:null;});
   return this.index;
  }
  // Same ranking as the FTS5 query: per query word, its BM25 contribution to each passage, summed; best first.
@@ -59,14 +62,8 @@ export class CloudKnowledge{
   const r=await this.db.prepare(`SELECT rowid AS r,id,title,heading,text,url,kind,date FROM knowledge_search WHERE rowid IN (${rowids.map(()=>'?').join(',')})`).bind(...rowids).all();
   const byRow=new Map(r.results.map(({r:row,...d})=>[row,d]));return rowids.map(row=>byRow.get(row)).filter(Boolean);
  }
- async ftsSearch(terms,kind,top){
-  const match=terms.map(t=>'"'+t+'"').join(' OR ');
-  const rows=await this.db.prepare(`SELECT id,title,heading,text,url,kind,date FROM knowledge_search WHERE knowledge_search MATCH ? AND release=? ${kind?'AND kind=?':''} ORDER BY bm25(knowledge_search,0,0,3,2,1) LIMIT ?`).bind(match,this.release,...(kind?[kind]:[]),top).all();
-  return rows.results;
- }
  async contactSources(question){if(!/\baddress\b|\bphone\b|\bcontact details\b|\bwhere\b.*\b(?:ship|send|visit|locat)/i.test(question))return [];await this.load();
-  const index=await this.searchIndex();if(index)return index.contact>=0?this.passages([index.rowBase+index.contact]):[];
-  return (await this.db.prepare("SELECT id,title,heading,text,url,kind,date FROM knowledge_search WHERE release=? AND url=? AND heading='Reach Us Directly' LIMIT 1").bind(this.release,'https://dolphincentrifuge.com/contact-for-alfa-laval-centrifuges/').all()).results;}
+  const index=await this.searchIndex();if(!index)throw new Error('KNOWLEDGE_INDEX_MISSING');return index.contact>=0?this.passages([index.rowBase+index.contact]):[];}
  async candidates(question,context=''){
   const reads=[this.contactSources(question),this.search(question),this.search(question+' '+context.slice(-5000))];
   if(/remove|separat|clarif|purif|starch|sulfur|ppm/i.test(question+' '+context))reads.push(this.search('dissolved suspended free water sulfur starch sugar separation limitations',{limit:6}));

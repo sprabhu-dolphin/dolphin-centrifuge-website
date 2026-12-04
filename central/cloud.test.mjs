@@ -4,6 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {CloudKnowledge,queryTerms} from '../workers/central/knowledge.mjs';
 import {CentralQueue} from '../workers/central/index.mjs';
 import {cloudModel,validate} from '../workers/central/model.mjs';
+import {meteredD1,storageMeter,usageKey,DAILY_ROWS_READ,LIMIT_MESSAGE} from '../workers/central/meter.mjs';
+import {buildSearchIndex,POSTINGS_TABLE} from './search-index.mjs';
 function database(){
  const sql=new DatabaseSync(':memory:');sql.exec("CREATE TABLE knowledge_meta (key TEXT PRIMARY KEY,value TEXT); CREATE VIRTUAL TABLE knowledge_search USING fts5(release UNINDEXED,id UNINDEXED,title,heading,text,url UNINDEXED,kind UNINDEXED,date UNINDEXED,tokenize='porter unicode61');");
  sql.exec('CREATE TABLE central_feedback (id TEXT PRIMARY KEY,rating TEXT,note TEXT,question TEXT,answer TEXT,source_ids TEXT,created_at INTEGER)');
@@ -13,6 +15,10 @@ function database(){
  const insert=sql.prepare('INSERT INTO knowledge_search VALUES (?,?,?,?,?,?,?,?)');
  insert.run('current','fact','Diesel purification','','A disc-stack centrifuge removes free water from diesel.','https://dolphincentrifuge.com/diesel/','website','');
  insert.run('old','retired','Diesel diesel diesel','','RETIRED unsupported claim','private-old','brain','');
+ // The active release's search index, as publish-knowledge.mjs uploads it ('fact' is rowid 1).
+ const built=buildSearchIndex([{id:'fact',title:'Diesel purification',heading:'',text:'A disc-stack centrifuge removes free water from diesel.',url:'https://dolphincentrifuge.com/diesel/',kind:'website',date:''}],{rowBase:1});
+ sql.exec(POSTINGS_TABLE);const posting=sql.prepare('INSERT INTO knowledge_postings VALUES (?,?,?,?)');for(const r of built.rows)posting.run('current',r.bucket,r.part,r.content);
+ sql.prepare('INSERT INTO knowledge_meta VALUES (?,?)').run('search:current',JSON.stringify(built.meta));
  return {sql,db:{prepare(query){const stmt=sql.prepare(query);let args=[];return {bind(...values){args=values;return this;},async all(){return {results:stmt.all(...args)};},async first(){return stmt.get(...args);},async run(){return stmt.run(...args);}};}}};
 }
 class Storage{
@@ -55,4 +61,40 @@ test('model adapter rejects truncation and invalid source IDs without exposing s
  assert.throws(()=>validate({sourceIds:['untrusted']},schema),/INVALID_OUTPUT/);
  const model=cloudModel(env,async()=>Response.json({stop_reason:'max_tokens',content:[]}));await assert.rejects(model({prompt:'',input:{},schema}),/INCOMPLETE/);
  const failure=cloudModel(env,async()=>new Response('private provider details',{status:503}));await assert.rejects(failure({prompt:'',input:{},schema}),/^Error: MODEL_HTTP_503$/);
+});
+
+const rpcOf=queue=>(route,data={})=>queue.fetch(new Request('https://internal/'+route,{method:'POST',body:JSON.stringify(data)}));
+test('the meter adds the row counts D1 reports and stops before the query that would pass the daily share',async()=>{
+ const storage=new Storage(),meter=storageMeter(storage);let calls=0;
+ const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[{v:1}],meta:{rows_read:400000,rows_written:2}};},async run(){calls++;return {meta:{rows_read:1,rows_written:3}};}})};
+ const db=meteredD1(fake,meter);
+ assert.deepEqual(await db.prepare('SELECT 1').bind(1).first(),{v:1});await db.prepare('SELECT 1').all();await db.prepare('INSERT').run();
+ assert.deepEqual(await meter.today(),{read:800001,written:7,queries:3,expiresAt:(await storage.get(usageKey())).expiresAt});
+ await db.prepare('SELECT 1').all();await db.prepare('SELECT 1').all();assert.equal((await meter.today()).read,1600001);
+ await assert.rejects(db.prepare('SELECT 1').all(),/CENTRAL_DAILY_LIMIT/);assert.equal(calls,5,'no D1 call once the share is used');
+});
+test('at the daily share Central refuses new questions and fails a queued one with one plain line, reading nothing',async()=>{
+ const {sql,db}=database(),storage=new Storage();let reads=0;
+ const counted={prepare:q=>{reads++;return db.prepare(q);}};
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:counted,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
+ try{
+  const {id}=await (await rpc('ask',{sid:'s',question:'diesel water',context:'',history:[]})).json();
+  await storage.put(usageKey(),{read:DAILY_ROWS_READ,written:0,queries:1,expiresAt:Date.now()+86400000});
+  const refused=await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]});assert.equal(refused.status,429);assert.equal((await refused.json()).error,LIMIT_MESSAGE);
+  await queue.alarm();const result=await (await rpc('result',{sid:'s',id})).json();assert.equal(result.status,'failed');assert.equal(result.error,LIMIT_MESSAGE);
+  const health=await (await rpc('health')).json();assert.equal(health.d1Today.rowsReadLimit,1500000);assert.equal(health.error,LIMIT_MESSAGE);
+  assert.equal(reads,0);
+ }finally{sql.close();}
+});
+test('a release without a search index: the answer says search is being prepared after reading two meta rows',async()=>{
+ const {sql,db}=database(),storage=new Storage();const seen=[];sql.exec("DELETE FROM knowledge_meta WHERE key='search:current'");
+ const counted={prepare:q=>{seen.push(q);assert.doesNotMatch(q,/MATCH/);return db.prepare(q);}};
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:counted,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
+ const original=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('no model call expected');};
+ try{
+  const {id}=await (await rpc('ask',{sid:'s',question:'Where do I ship a sample for testing?',context:'',history:[]})).json();
+  await queue.alarm();const result=await (await rpc('result',{sid:'s',id})).json();
+  assert.equal(result.status,'failed');assert.equal(result.error,"Central's search is being prepared. Please ask again later.");
+  assert.equal(seen.length,2,seen.join(' | '));assert.equal((await storageMeter(storage).today()).queries,2);
+ }finally{globalThis.fetch=original;sql.close();}
 });

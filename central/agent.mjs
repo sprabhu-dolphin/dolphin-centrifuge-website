@@ -14,7 +14,10 @@ const remote='https://dolphin-central.dolphin-centrifuge.workers.dev';
 const port=4412,knowledge=new Knowledge();
 const secretsPath=path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),'DolphinCodex','secrets','central','runtime.dpapi');
 const credentialScript=`$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$b=[IO.File]::ReadAllBytes($env:CENTRAL_SECRETS_FILE);$v=[Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Write([Text.Encoding]::UTF8.GetString($v))`;
-let secrets,busy=false,polling=false,cloudMode=false,lastSeen=0,ownerToken='',ownerTokenAt=0;
+let secrets,busy=false,polling=false,cloudMode=false,lastSeen=0,nextCloudCheck=0,ownerToken='',ownerTokenAt=0;
+// While the cloud Worker answers (hosting 'cloud') this computer has no work to claim, so it checks in every 10 minutes
+// (144 Worker requests a day) instead of every 6 seconds (14,400 a day; owner order 2026-12-04, Cloudflare daily limits).
+const CLOUD_CHECK_MS=10*60000;
 await mkdir(runtimeRoot,{recursive:true});
 async function log(message){const p=path.join(runtimeRoot,'runtime.log');try{if((await stat(p)).size>512000){const old=await readFile(p,'utf8');await writeFile(p,old.slice(-128000));}}catch{}await appendFile(p,new Date().toISOString()+' '+message+'\n');}
 async function getSecrets(){if(secrets)return secrets;const r=await run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',credentialScript],{windowsHide:true,env:{...process.env,CENTRAL_SECRETS_FILE:secretsPath},maxBuffer:100000});secrets=JSON.parse(r.stdout);return secrets;}
@@ -29,7 +32,7 @@ const server=http.createServer(async(req,res)=>{
   if(!localHosts.has(req.headers.host))return send(res,403,{error:'Use the local Central address.'});
   const pathname=new URL(req.url,'http://127.0.0.1:'+port).pathname;
   if(req.method==='POST'&&!origins.has(req.headers.origin))return send(res,403,{error:'Use the Central page.'});
-  if(pathname==='/api/health')return send(res,200,{ok:true,connected:Date.now()-lastSeen<90000,busy});
+  if(pathname==='/api/health')return send(res,200,{ok:true,connected:Date.now()-lastSeen<(cloudMode?CLOUD_CHECK_MS:0)+90000,busy,hosting:cloudMode?'cloud':'local'});
   if(pathname==='/central/api/session')return send(res,200,{signedIn:true,local:true});
   if(pathname==='/central/api/staff-password'&&req.method==='POST')return send(res,200,{password:(await getSecrets()).staffPassword});
   if(pathname.startsWith('/central/api/')){
@@ -49,9 +52,9 @@ server.on('error',async e=>{if(e.code==='EADDRINUSE')process.exit(0);await log('
 server.listen(port,'127.0.0.1',()=>log('Central started on local port '+port));
 
 async function poll(){
- if(polling)return;polling=true;
+ if(polling||(cloudMode&&Date.now()<nextCloudCheck))return;polling=true;
  try{
-  const mode=await rpc('claim',{busy:true});lastSeen=Date.now();cloudMode=mode.hosting==='cloud';if(cloudMode)return;
+  const mode=await rpc('claim',{busy:true});lastSeen=Date.now();cloudMode=mode.hosting==='cloud';if(cloudMode){nextCloudCheck=Date.now()+CLOUD_CHECK_MS;return;}
   await knowledge.load();const response=await rpc('claim',{busy,knowledge:{websitePages:knowledge.info.websitePages,conversations:knowledge.info.conversations,loadedAt:knowledge.info.loadedAt}});lastSeen=Date.now();
   if(response.job&&!busy){busy=true;const job=response.job;log('Answer started '+job.id);
    (async()=>{try{const result=await answerQuestion(job,{knowledge,onProgress:stage=>rpc('progress',{id:job.id,lease:job.lease,stage})});await rpc('complete',{id:job.id,lease:job.lease,result});await log('Answer completed '+job.id);}catch{await rpc('complete',{id:job.id,lease:job.lease,error:'Central could not finish this answer. Please try again or add more customer context.'}).catch(()=>{});await log('Answer failed '+job.id);}finally{busy=false;}})();

@@ -2,6 +2,8 @@ import {readInquiries} from './inquiries.mjs';
 import {CloudKnowledge} from './knowledge.mjs';
 import {cloudModel} from './model.mjs';
 import {answerQuestion} from '../../central/answer-core.mjs';
+import {meteredD1,storageMeter,DAILY_ROWS_READ,LIMIT_MESSAGE} from './meter.mjs';
+const FAILURES={CENTRAL_DAILY_LIMIT:LIMIT_MESSAGE,KNOWLEDGE_INDEX_MISSING:"Central's search is being prepared. Please ask again later."};
 const SESSION_SECONDS=12*60*60, JOB_MS=30*60*1000;
 const encoder=new TextEncoder();
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'};
@@ -71,8 +73,8 @@ async function handle(request,env,library){
    if(op==='logout'&&request.method==='POST')return json({ok:true},200,{'set-cookie':'central_session=; Path=/central; HttpOnly; Secure; SameSite=Strict; Max-Age=0'});
    if(op==='session'&&request.method==='GET')return json({signedIn:true,local:false});
    if(op==='inquiries'&&request.method==='GET'){
-    const result=await readInquiries(new URL(request.url),env.SUBMISSIONS);
-    return json(result.data,result.status||200);
+    // Read inside the Durable Object so the daily D1 share counts it.
+    return rpc('inquiries',{url:request.url});
    }
    if(op==='health'&&request.method==='GET')return rpc('health');
    if(op==='ask'&&request.method==='POST'){
@@ -96,10 +98,13 @@ export class CentralQueue{
  async schedule(){const alarm=await this.state.storage.getAlarm();if(alarm===null)await this.state.storage.setAlarm(Date.now()+60000);}
  async clean(now=Date.now()){
   const rows=await this.state.storage.list();const expired=[];
-  for(const [key,value] of rows)if(value.expiresAt&&value.expiresAt<=now)expired.push(key);
+  let live=0;for(const [key,value] of rows){if(value.expiresAt&&value.expiresAt<=now)expired.push(key);else if(!key.startsWith('d1-usage:'))live++;}
   if(expired.length)await this.state.storage.delete(expired);
-  return rows.size-expired.length;
+  // The day's D1 usage record alone does not keep the alarm running.
+  return live;
  }
+ // Every D1 query runs through the daily share (meter.mjs).
+ d1(binding){return meteredD1(binding,storageMeter(this.state.storage));}
  async alarm(){
   if(this.env.CLOUD_ENABLED==='true')await this.answerNext();
   if(await this.clean()){
@@ -116,8 +121,8 @@ export class CentralQueue{
   });
   if(!job)return;
   const update=async fields=>{const current=await storage.get('job:'+job.id);if(!current||current.lease!==job.lease||current.expiresAt<=Date.now())return;Object.assign(current,fields);if(fields.status){delete current.question;delete current.context;delete current.history;}await storage.put('job:'+job.id,current);};
-  try{const result=await answerQuestion(job,{knowledge:new CloudKnowledge(this.env.KNOWLEDGE),modelCall:cloudModel(this.env),onProgress:stage=>update({stage})});await update({status:'complete',stage:'Answer ready',result});}
-  catch(error){const code=/^(MODEL_|KNOWLEDGE_)[A-Z0-9_]+$/.test(error.message)?error.message:'ANSWER_FAILED';console.error('Central cloud answer failed: '+code);await update({status:'failed',stage:'Could not complete this answer',error:'Central could not finish this answer. Please try again. Reference: '+code});}
+  try{const result=await answerQuestion(job,{knowledge:new CloudKnowledge(this.d1(this.env.KNOWLEDGE)),modelCall:cloudModel(this.env),onProgress:stage=>update({stage})});await update({status:'complete',stage:'Answer ready',result});}
+  catch(error){const code=/^(MODEL_|KNOWLEDGE_|CENTRAL_)[A-Z0-9_]+$/.test(error.message)?error.message:'ANSWER_FAILED';console.error('Central cloud answer failed: '+code);await update({status:'failed',stage:'Could not complete this answer',error:FAILURES[code]||'Central could not finish this answer. Please try again. Reference: '+code});}
  }
  async fetch(request){
   const route=new URL(request.url).pathname.slice(1),data=await request.json(),now=Date.now(),storage=this.state.storage;
@@ -127,9 +132,11 @@ export class CentralQueue{
    return record.count>20?json({error:'Too many sign-in attempts. Please wait ten minutes.'},429):json({ok:true});
   }
   if(route==='health'){
-   if(this.env.CLOUD_ENABLED==='true'){try{const kb=new CloudKnowledge(this.env.KNOWLEDGE);await kb.load();return json({connected:!!this.env.ANTHROPIC_API_KEY,hosting:'cloud',knowledge:kb.info});}catch{return json({connected:false,hosting:'cloud',knowledge:null});}}
+   if(this.env.CLOUD_ENABLED==='true'){const today=await storageMeter(storage).today(),d1Today={rowsRead:today.read,rowsWritten:today.written,queries:today.queries,rowsReadLimit:DAILY_ROWS_READ};try{const kb=new CloudKnowledge(this.d1(this.env.KNOWLEDGE));await kb.load();return json({connected:!!this.env.ANTHROPIC_API_KEY,hosting:'cloud',knowledge:kb.info,d1Today});}catch(error){return json({connected:false,hosting:'cloud',knowledge:null,d1Today,...(error.message==='CENTRAL_DAILY_LIMIT'?{error:LIMIT_MESSAGE}:{})});}}
    const meta=await storage.get('agent');return json({connected:!!meta&&now-meta.lastSeen<90000,lastSeen:meta?.lastSeen||null,knowledge:meta?.knowledge||null});
   }
+  if(route==='ask'&&this.env.CLOUD_ENABLED==='true'&&(await storageMeter(storage).today()).read>=DAILY_ROWS_READ)return json({error:LIMIT_MESSAGE},429);
+  if(route==='inquiries'){try{const result=await readInquiries(new URL(data.url),this.d1(this.env.SUBMISSIONS));return json(result.data,result.status||200);}catch(error){if(error.message==='CENTRAL_DAILY_LIMIT')return json({error:LIMIT_MESSAGE},429);throw error;}}
   if(route==='ask')return storage.transaction(async tx=>{
    const jobs=await tx.list({prefix:'job:'});
    if([...jobs.values()].filter(j=>j.sid===data.sid&&j.expiresAt>now&&['queued','running'].includes(j.status)).length>=2)return json({error:'Please let your current answer finish first.'},429);
@@ -159,11 +166,11 @@ export class CentralQueue{
   }
   if(route==='feedback'){
    const job=await storage.get('job:'+data.id);if(!job||job.sid!==data.sid||job.status!=='complete'||job.expiresAt<=now)return json({error:'This answer has expired.'},404);
-   if(this.env.CLOUD_ENABLED==='true'){await this.env.KNOWLEDGE.prepare('INSERT OR REPLACE INTO central_feedback (id,rating,note,question,answer,source_ids,created_at) VALUES (?,?,?,?,?,?,?)').bind(data.id,data.rating,data.note,data.question,String(job.result?.customerAnswer||'').slice(0,4000),JSON.stringify(job.result?.sourceIds||[]),now).run();return json({ok:true});}
+   if(this.env.CLOUD_ENABLED==='true'){await this.d1(this.env.KNOWLEDGE).prepare('INSERT OR REPLACE INTO central_feedback (id,rating,note,question,answer,source_ids,created_at) VALUES (?,?,?,?,?,?,?)').bind(data.id,data.rating,data.note,data.question,String(job.result?.customerAnswer||'').slice(0,4000),JSON.stringify(job.result?.sourceIds||[]),now).run();return json({ok:true});}
    await storage.put('feedback:'+data.id,{id:data.id,rating:data.rating,note:data.note,question:data.question,answer:String(job.result?.customerAnswer||'').slice(0,4000),sourceIds:job.result?.sourceIds||[],createdAt:now,expiresAt:now+24*3600000});return json({ok:true});
   }
   if(route==='agent/feedback'){
-   if(this.env.CLOUD_ENABLED==='true'){const rows=await this.env.KNOWLEDGE.prepare('SELECT id,rating,note,question,answer,source_ids,created_at FROM central_feedback ORDER BY created_at DESC LIMIT 200').all();return json({items:rows.results.map(r=>({id:r.id,rating:r.rating,note:r.note,question:r.question,answer:r.answer,sourceIds:JSON.parse(r.source_ids),createdAt:r.created_at}))});}
+   if(this.env.CLOUD_ENABLED==='true'){const rows=await this.d1(this.env.KNOWLEDGE).prepare('SELECT id,rating,note,question,answer,source_ids,created_at FROM central_feedback ORDER BY created_at DESC LIMIT 200').all();return json({items:rows.results.map(r=>({id:r.id,rating:r.rating,note:r.note,question:r.question,answer:r.answer,sourceIds:JSON.parse(r.source_ids),createdAt:r.created_at}))});}
    const rows=await storage.list({prefix:'feedback:'});return json({items:[...rows.values()].filter(f=>f.expiresAt>now)});
   }
   return json({error:'Not found'},404);
