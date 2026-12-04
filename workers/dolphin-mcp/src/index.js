@@ -149,8 +149,11 @@ function buildServer(env, request) {
   return server;
 }
 
-// The Pages proxy passes the visitor IP in x-dolphin-client-ip.
-const clientIp = (request) => request.headers.get('x-dolphin-client-ip') || request.headers.get('CF-Connecting-IP') || '';
+// The connecting address only. Cloudflare sets CF-Connecting-IP itself, so a caller cannot choose it. (Before 2026-12-04 a
+// caller-supplied x-dolphin-client-ip header was trusted first, so a new value per request defeated the rate limit.)
+// Behind the /mcp Pages proxy every caller shares the proxy's address, so the limit there is shared; the daily cap
+// on MCP quotes in the contact Worker is the guard that does not depend on the address.
+const clientIp = (request) => request.headers.get('CF-Connecting-IP') || '';
 
 async function submitQuote(args, env, request) {
   const ip = clientIp(request) || 'unknown';

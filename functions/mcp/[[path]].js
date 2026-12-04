@@ -12,15 +12,18 @@ export async function onRequest(context) {
     const v = request.headers.get(name);
     if (v) headers.set(name, v);
   }
-  const ip = request.headers.get('cf-connecting-ip');
-  if (ip) headers.set('x-dolphin-client-ip', ip);
   const ray = request.headers.get('cf-ray');
   if (ray) headers.set('x-dolphin-cf-ray', ray);
   const hasBody = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
   try {
-    const response = await fetch(UPSTREAM + url.pathname + url.search, {
+    // Once the Pages project has a service binding named MCP to the dolphin-mcp Worker, the call goes through it and the
+    // Worker no longer needs a public workers.dev address. Until then the public address is used.
+    const upstream = new Request(UPSTREAM + url.pathname + url.search, {
       method: request.method, headers, body: hasBody ? request.body : undefined, redirect: 'manual',
     });
+    const response = context.env && context.env.MCP && typeof context.env.MCP.fetch === 'function'
+      ? await context.env.MCP.fetch(upstream)
+      : await fetch(upstream);
     return new Response(response.body, response);
   } catch {
     return Response.json(
