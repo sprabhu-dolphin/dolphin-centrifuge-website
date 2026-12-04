@@ -98,7 +98,10 @@ export async function submitUsedQuote(
 
     const response = await fetch(form.dataset.endpoint as string, { method: 'POST', body: payload });
     let result: any = {};
-    try { result = await response.json(); } catch {}
+    let parsed = false;
+    try { result = await response.json(); parsed = true; } catch {}
+    // Not the Worker's normal answer (for example a Cloudflare error page): the request may not have been received.
+    if (!parsed || response.status >= 500 || response.status === 429) throw new Error('not_confirmed');
     if (!response.ok || !result.success) {
       const message = result.error || 'The request could not be confirmed. Please call (248) 522-2573.';
       showMessage(form, 'error', message);
@@ -111,8 +114,9 @@ export async function submitUsedQuote(
     showMessage(form, 'success', message);
     return { status: 'submitted', submitted: true, message };
   } catch {
-    const message = 'Network error. Please call (248) 522-2573 or email sales@dolphincentrifuge.com.';
+    const message = 'Your request could not be sent online just now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com; your details are still in the form.';
     showMessage(form, 'error', message);
+    (browser as any).dolphinFormFallback?.show?.(form, { phone: '(248) 522-2573', phoneHref: 'tel:+12485222573', email: 'sales@dolphincentrifuge.com', subject: 'Used centrifuge quote request from the website' });
     return { status: 'unconfirmed', submitted: false, message };
   } finally {
     delete form.dataset.pending;

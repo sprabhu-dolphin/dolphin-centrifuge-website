@@ -506,6 +506,7 @@ const faqJsonLd = {
   </section>
 
   <!-- Form Submission Script -->
+  <script is:inline src="/form-fallback.js" defer></script>
   <script define:vars={{ contactWorkerBaseUrl }}>
     (function() {
       const WORKER_URL = contactWorkerBaseUrl + '/'; // trailing slash: the /_f/* route does not match bare /_f
@@ -688,8 +689,17 @@ const faqJsonLd = {
           if (typeof window.dolphinGetAttributionForForm === 'function') {
             formData.append('dolphin_attribution', window.dolphinGetAttributionForForm('centrifuge_contact_form'));
           }
-          const response = await fetch(WORKER_URL, { method: 'POST', body: formData });
-          const result   = await response.json();
+          // A reply that is not the Worker's JSON (no reply, a Cloudflare error page, HTTP 5xx or 429, for example when the
+          // account's daily request allowance is used up) never loses the visitor's request: show the phone number, the sales
+          // email address and a ready email that holds what they typed (public/form-fallback.js).
+          let response = null, result = null;
+          try { response = await fetch(WORKER_URL, { method: 'POST', body: formData }); result = await response.json(); } catch (transportErr) { /* handled just below */ }
+          if (!response || !result || response.status >= 500 || response.status === 429) {
+            errorText.textContent = 'Your request could not be sent online just now. Please use the phone number or the email link below; your details are still in the form.';
+            errorMsg.classList.remove('hidden');
+            if (window.dolphinFormFallback) window.dolphinFormFallback.show(form, { phone: '(248) 522-2573', phoneHref: 'tel:+12485222573', email: 'sales@dolphincentrifuge.com', subject: 'Quote request from the website' });
+            return { status: 'unconfirmed', message: 'Submission could not be confirmed. Review the visible error before retrying.' };
+          }
 
           if (response.ok && result.success) {
             // Capture fluid type BEFORE reset

@@ -227,6 +227,7 @@ const relatedProducts = [
     </form>
   </section>
 
+  <script is:inline src="/form-fallback.js" defer></script>
   <script define:vars={{ contactWorkerPartsUrl }}>
     (function() {
       const WORKER_URL = contactWorkerPartsUrl;
@@ -346,7 +347,12 @@ const relatedProducts = [
             body: JSON.stringify(payload),
           });
           var data = {};
-          try { data = await response.json(); } catch (e) {}
+          var parsed = false;
+          try { data = await response.json(); parsed = true; } catch (e) {}
+          if (!parsed || response.status >= 500 || response.status === 429) {
+            // Not the Worker's normal answer (for example a Cloudflare error page): the request may not have been received.
+            throw new Error('not_confirmed');
+          }
           if (response.ok && data.success) {
             var submittedPartsCount = parts.length; // capture before reset
             setMessage('Thanks! Your parts request has been sent. We will respond within 1 to 2 business days.', false);
@@ -372,7 +378,8 @@ const relatedProducts = [
             setMessage(data.error || 'Submission failed. Please call (248) 522-2573.', true);
           }
         } catch (err) {
-          setMessage('Network error. Please call (248) 522-2573 or email sales@dolphincentrifuge.com.', true);
+          setMessage('Your request could not be sent online just now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com; your details are still in the form.', true);
+          if (window.dolphinFormFallback) window.dolphinFormFallback.show(form, { phone: '(248) 522-2573', phoneHref: 'tel:+12485222573', email: 'sales@dolphincentrifuge.com', subject: 'Parts request from the website' });
         } finally {
           if (window.turnstile && verification?.dataset.widgetId) {
             window.turnstile.reset(verification.dataset.widgetId);

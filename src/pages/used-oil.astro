@@ -332,6 +332,7 @@ const credibilityItems = [
 
   <p class="text-sm text-gray-500 italic">Dolphin Centrifuge is an independent remanufacturer and is not affiliated with Alfa Laval.</p>
 
+  <script is:inline src="/form-fallback.js" defer></script>
   <script define:vars={{ contactWorkerBaseUrl }}>
     (function() {
       var WORKER_URL = contactWorkerBaseUrl + '/'; // trailing slash: the /_f/* route does not match bare /_f
@@ -452,7 +453,13 @@ const credibilityItems = [
 
           var response = await fetch(WORKER_URL, { method: 'POST', body: payload });
           var result = {};
-          try { result = await response.json(); } catch (parseErr) {}
+          var parsed = false;
+          try { result = await response.json(); parsed = true; } catch (parseErr) {}
+
+          if (!parsed || response.status >= 500 || response.status === 429) {
+            // Not the Worker's normal answer (for example a Cloudflare error page): the request may not have been received.
+            throw new Error('not_confirmed');
+          }
 
           if (response.ok && result.success) {
             form.reset();
@@ -481,7 +488,8 @@ const credibilityItems = [
             showError(result.error || 'Submission failed. Please call (248) 820-5840.');
           }
         } catch (err) {
-          showError('Network error. Please call (248) 820-5840 or email usedoil@dolphincentrifuge.com.');
+          showError('Your request could not be sent online just now. Please call (248) 820-5840 or email usedoil@dolphincentrifuge.com; your details are still in the form.');
+          if (window.dolphinFormFallback) window.dolphinFormFallback.show(form, { phone: '(248) 820-5840', phoneHref: 'tel:+12488205840', email: 'usedoil@dolphincentrifuge.com', subject: 'Used oil centrifuge enquiry from the website' });
         } finally {
           // Tokens are single-use; get a fresh one for any retry.
           if (window.turnstile && verification && verification.dataset.widgetId) {
