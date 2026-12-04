@@ -4942,8 +4942,8 @@ async function handleFormSubmit(request, env, ctx) {
 </body>
 </html>`;
 
-      // Fire-and-forget — don't await, don't fail the main request
-      fetch('https://api.resend.com/emails', {
+      // Not awaited (it must not fail the main request), but handed to waitUntil so the Worker is not stopped before it is sent.
+      const reconnectSend = fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${env.RESEND_API_KEY}`,
@@ -4956,6 +4956,7 @@ async function handleFormSubmit(request, env, ctx) {
           html:    reconnectHtml,
         }),
       }).catch(err => console.error('Reconnect email error:', err.message));
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(reconnectSend);
     }
 
     // ── Success ──────────────────────────────────────────────

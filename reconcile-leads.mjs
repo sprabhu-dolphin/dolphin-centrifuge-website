@@ -96,7 +96,7 @@ function runJsonShell(commandString, opts = {}) {
 }
 
 async function pullD1(startDate, endExclusive) {
-  const sql = `SELECT form_type, COUNT(*) AS n FROM submissions WHERE deleted=0 AND created_at >= '${startDate}' AND created_at < '${endExclusive}' AND ${D1_TEST_EXCLUSION_SQL} GROUP BY form_type`;
+  const sql = `SELECT form_type, COUNT(*) AS n FROM submissions WHERE +deleted=0 AND created_at >= '${startDate}' AND created_at < '${endExclusive}' AND ${D1_TEST_EXCLUSION_SQL} GROUP BY form_type`;
   const parsed = await runJsonShell(
     `npx wrangler d1 execute ${D1_DATABASE} --remote --json --command "${sql}"`,
     { cwd: workerDir },

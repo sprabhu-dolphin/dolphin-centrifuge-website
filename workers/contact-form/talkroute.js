@@ -38,7 +38,11 @@ export function talkrouteCallRaw(event) {
     || (Array.isArray(event.events) && event.events.some((e) => e && e.type === 'voicemail'));
 
   const epoch = Math.floor(ms / 1000);
-  const key = `tr-${isVoicemail ? 'vm' : 'call'}-${epoch}-${digitsOf(caller) || 'unknown'}`;
+  // Two calls with a hidden number in the same second would share one key and the second would overwrite the first, so a
+  // hidden number is keyed by Talkroute's own event id when there is one.
+  const eventId = text(event.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+  const who = digitsOf(caller) || (eventId ? 'unknown-' + eventId : 'unknown');
+  const key = `tr-${isVoicemail ? 'vm' : 'call'}-${epoch}-${who}`;
   const resultLabel = RESULT_LABELS[result] || result;
 
   return {

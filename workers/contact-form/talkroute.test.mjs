@@ -73,6 +73,10 @@ test('short or missing caller ids still get a stable key', () => {
   const raw = talkrouteCallRaw({ ...callEvent, caller_number: '12345' });
   assert.match(raw.source_message_id, /-12345$/);
   assert.match(talkrouteCallRaw({ ...callEvent, caller_number: '' }).source_message_id, /-unknown$/);
+  // two hidden-number calls in the same second keep separate keys when Talkroute gives each an id
+  const a = talkrouteCallRaw({ ...callEvent, caller_number: '', id: 'abc111' }).source_message_id;
+  const b = talkrouteCallRaw({ ...callEvent, caller_number: '', id: 'abc222' }).source_message_id;
+  assert.notEqual(a, b);
 });
 
 test('webhook without the right secret is rejected and stores nothing', async () => {
