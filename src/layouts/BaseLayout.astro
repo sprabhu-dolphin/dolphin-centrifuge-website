@@ -88,7 +88,7 @@ const trackingAllowedHosts = (import.meta.env.PUBLIC_TRACKING_ALLOWED_HOSTS || i
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
   import.meta.env.DEV
     ? 'http://127.0.0.1:8787'
-    : 'https://dolphin-contact-form.dolphin-centrifuge.workers.dev'
+    : '/_f' // the site's own domain; Cloudflare routes dolphincentrifuge.com/_f/* to the contact Worker
 )).replace(/\/$/, '');
 const openAiAdsBootstrap = buildOpenAiAdsBootstrap({
   pixelId: import.meta.env.PUBLIC_OPENAI_ADS_PIXEL_ID || '',

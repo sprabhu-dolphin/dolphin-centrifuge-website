@@ -17,7 +17,7 @@ import { USED_QUOTE_ATTRIBUTION_NAME, USED_QUOTE_FORM_ID, WEBMCP_QUOTE_TOOL } fr
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
   import.meta.env.DEV
     ? 'http://127.0.0.1:8787'
-    : 'https://dolphin-contact-form.dolphin-centrifuge.workers.dev'
+    : '/_f' // the site's own domain; Cloudflare routes dolphincentrifuge.com/_f/* to the contact Worker
 )).replace(/\/$/, '');
 
 const familyNames = new Map(usedFamilies.map((family) => [family.key, family.name]));
@@ -175,7 +175,7 @@ const labelClass = 'block text-xs font-bold text-navy uppercase tracking-wide mb
       <form
         id={USED_QUOTE_FORM_ID}
         data-dolphin-attribution-name={USED_QUOTE_ATTRIBUTION_NAME}
-        data-endpoint={contactWorkerBaseUrl}
+        data-endpoint={contactWorkerBaseUrl + '/'}
         class="space-y-4"
         novalidate
       >

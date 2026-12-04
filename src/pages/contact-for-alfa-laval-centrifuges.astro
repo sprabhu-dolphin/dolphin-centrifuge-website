@@ -5,7 +5,7 @@ import ApplicationLayout from '../layouts/ApplicationLayout.astro';
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
   import.meta.env.DEV
     ? 'http://127.0.0.1:8787'
-    : 'https://dolphin-contact-form.dolphin-centrifuge.workers.dev'
+    : '/_f' // the site's own domain; Cloudflare routes dolphincentrifuge.com/_f/* to the contact Worker
 )).replace(/\/$/, '');
 
 const faqItems = [
@@ -508,7 +508,7 @@ const faqJsonLd = {
   <!-- Form Submission Script -->
   <script define:vars={{ contactWorkerBaseUrl }}>
     (function() {
-      const WORKER_URL = contactWorkerBaseUrl;
+      const WORKER_URL = contactWorkerBaseUrl + '/'; // trailing slash: the /_f/* route does not match bare /_f
 
       const form         = document.getElementById('centrifuge-contact-form');
       const errorMsg     = document.getElementById('form-error');
