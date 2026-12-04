@@ -4,6 +4,7 @@
 // Passages go into the release's own plain table (passages-table.mjs); releases published before 2026-12-04 live in the
 // shared knowledge_search table, which this file no longer writes to, deletes from or drops.
 import {gzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import {compactInsertGroups} from './sql-batches.mjs';
 import {uploadSearchIndex} from './search-index.mjs';
 import {passagesTable,passagesTableSchema,PASSAGE_STORAGE} from './passages-table.mjs';
@@ -13,6 +14,11 @@ export const SCHEMA=[
  'CREATE TABLE IF NOT EXISTS source_archive (release TEXT,name TEXT,part INTEGER,content TEXT,PRIMARY KEY(release,name,part))'
 ];
 const quote=v=>"'"+String(v??'').replaceAll("'","''")+"'";
+// A release is its source files' content: names and SHA-256 only. A file whose modified time alone changes is the same
+// release (until 2026-12-04 the id also hashed each file's modified time, so a touched file forced a full new copy).
+const contentOf=files=>(files||[]).map(({name,sha256})=>({name,sha256}));
+export const releaseId=sourceFiles=>createHash('sha256').update(JSON.stringify(contentOf(sourceFiles))).digest('hex').slice(0,20);
+export const sameSources=(a,b)=>!!a?.length&&JSON.stringify(contentOf(a))===JSON.stringify(contentOf(b));
 export const releaseRowBase=release=>parseInt(release.slice(0,6),16)*1000000;
 const BATCH_BYTES=750000;
 
@@ -32,9 +38,12 @@ export async function publishRelease(query,{kb,release,before=async()=>{},log=()
  const hasIndex=async()=>(await rows('SELECT key FROM knowledge_meta WHERE key=?',['search:'+release])).length>0;
  await query(SCHEMA);
  const active=await rows("SELECT value FROM knowledge_meta WHERE key='active'");
- if(active.length&&JSON.parse(active[0].value).release===release){
-  if(await hasIndex())return {release,alreadyActive:true};
-  await before('index');return {release,alreadyActive:true,searchIndex:await uploadSearchIndex(query,{release,rowBase,docs:kb.docs})};
+ const current=active.length?JSON.parse(active[0].value):null;
+ // The active release already holds these sources (under its own id, which may come from the older id rule).
+ if(current&&(current.release===release||sameSources(current.info?.sourceFiles,kb.info.sourceFiles))){
+  const live=current.release,liveIndex=async()=>(await rows('SELECT key FROM knowledge_meta WHERE key=?',['search:'+live])).length>0;
+  if(await liveIndex())return {release:live,alreadyActive:true};
+  await before('index');return {release:live,alreadyActive:true,searchIndex:await uploadSearchIndex(query,{release:live,rowBase:releaseRowBase(live),docs:kb.docs})};
  }
  const progressKey='publish:'+release,saved=await rows('SELECT value FROM knowledge_meta WHERE key=?',[progressKey]);
  let progress=saved.length?JSON.parse(saved[0].value):null;
@@ -126,4 +135,12 @@ export function dailyShare({plan,ledger,written,read,today=()=>new Date().toISOS
    d.counted+=planned.written||0;d.countedRead+=planned.read||0;current={read:0,written:0};
   }
  };
+}
+
+// The size ceiling: null when the database has room for `bytes` more under `ceiling`, otherwise the plain reason.
+const mb=n=>(n/1e6).toFixed(1)+' MB';
+export function noRoom({size,bytes,ceiling,what}){
+ if(!Number.isFinite(size)||!Number.isFinite(bytes))return `Not starting ${what}: the database size or the size of what it adds is unknown. Nothing was written. Run the same command again later.`;
+ if(size+bytes<=ceiling)return null;
+ return `Not starting ${what}: the knowledge database is ${mb(size)} and this adds about ${mb(bytes)}, which would pass the ${mb(ceiling)} ceiling (Cloudflare stops the database at 500 MB). Nothing was written. To make room, an old release has to be removed under the keep rule (the active release and the one before it stay); that needs the owner's yes. Then run this command again.`;
 }

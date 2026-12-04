@@ -24,16 +24,19 @@ export async function localD1(dir){
 // insert adds counts (the 2026-12-04 index upload: 2,145 here and in Cloudflare's analytics), and FTS5 passage rows
 // count once (2026-12-03: 21,782 rows written in Cloudflare for a 20,416-passage publish without an index).
 // query: a local D1 query function to count on (one that already holds earlier releases, for example); without it a
-// throwaway empty copy is used and removed.
+// throwaway empty copy is used and removed. plan.bytes: how much the database grew (D1's own meta.size_after).
 export async function measurePublish(kb,release,{query}={}){
  let dir=null,local=null;
  if(!query){dir=await mkdtemp(path.join(os.tmpdir(),'dolphin-central-plan-'));local=await localD1(dir);query=local.query;}
- const plan=new Map();let step='schema';
+ const plan=new Map(),size=sizeTracker();let step='schema';
  try{
-  await publishRelease(async(sql,params)=>{const result=await query(sql,params),rows=rowsOf(result),p=plan.get(step)||{read:0,written:0};p.read+=rows.read;p.written+=rows.written;plan.set(step,p);return result;},{kb,release,before:async s=>{step=s;}});
+  await publishRelease(async(sql,params)=>{const result=await query(sql,params),rows=rowsOf(result),p=plan.get(step)||{read:0,written:0};p.read+=rows.read;p.written+=rows.written;plan.set(step,p);size.see(result);return result;},{kb,release,before:async s=>{step=s;}});
+  plan.bytes=size.grown();
  }finally{if(local)await local.dispose();if(dir)await rm(dir,{recursive:true,force:true});}
  return plan;
 }
+// Database size before and after, from each statement's meta.size_after.
+function sizeTracker(){let first=null,last=null;return {see(result){for(const r of result){const n=Number(r?.meta?.size_after);if(Number.isFinite(n)){first??=n;last=n;}}},grown:()=>first==null?0:last-first};}
 export const planTotals=plan=>[...plan.values()].reduce((t,p)=>({read:t.read+p.read,written:t.written+p.written}),{read:0,written:0});
 
 // A release as it was published before 2026-12-04: passages in the shared full-text table knowledge_search, at the
@@ -53,7 +56,9 @@ export async function measureMove(kb,release){
  const dir=await mkdtemp(path.join(os.tmpdir(),'dolphin-central-plan-')),local=await localD1(dir),plan=new Map();let step='setup';
  try{
   await seedLegacyRelease(local.query,kb,release);step='read';
-  await moveActiveToTable(async(sql,params)=>{const result=await local.query(sql,params),rows=rowsOf(result),p=plan.get(step)||{read:0,written:0};p.read+=rows.read;p.written+=rows.written;plan.set(step,p);return result;},{before:async s=>{step=s;}});
+  const size=sizeTracker();size.see(await local.query("SELECT value FROM knowledge_meta WHERE key='active'"));
+  await moveActiveToTable(async(sql,params)=>{const result=await local.query(sql,params),rows=rowsOf(result),p=plan.get(step)||{read:0,written:0};p.read+=rows.read;p.written+=rows.written;plan.set(step,p);size.see(result);return result;},{before:async s=>{step=s;}});
+  plan.bytes=size.grown();
  }finally{await local.dispose();await rm(dir,{recursive:true,force:true});}
  return plan;
 }

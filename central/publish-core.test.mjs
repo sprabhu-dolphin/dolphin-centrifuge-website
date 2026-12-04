@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publishRelease,dailyShare,StopForToday,rowsOf} from './publish-core.mjs';
+import {publishRelease,dailyShare,StopForToday,rowsOf,releaseId,sameSources,noRoom} from './publish-core.mjs';
 import {database,days,knowledge,release} from './publish-test-helpers.mjs';
 
 // Publish into a fresh copy, counting each step's rows read and written, as measurePublish does on Miniflare.
@@ -73,3 +73,29 @@ test('a step is never planned below the largest step the live database has taken
  assert.deepEqual(ledger._largestStep,{read:20000,written:10});
 });
 
+
+test('the release id is the sources\' content: a changed modified time alone is the same release, and publishing it writes nothing',async()=>{
+ const files=[{name:'A.json',sha256:'aa',modifiedAt:'2026-12-01T00:00:00.000Z'},{name:'B.md',sha256:'bb',modifiedAt:'2026-12-02T00:00:00.000Z'}];
+ const touched=files.map(f=>({...f,modifiedAt:'2026-12-04T12:00:00.000Z'}));
+ assert.equal(releaseId(touched),releaseId(files));assert.match(releaseId(files),/^[0-9a-f]{20}$/);
+ assert.notEqual(releaseId([files[0],{...files[1],sha256:'bc'}]),releaseId(files));assert.notEqual(releaseId([files[0],{...files[1],name:'C.md'}]),releaseId(files));
+ assert.ok(sameSources(files,touched));assert.ok(!sameSources(files,[files[0]]));assert.ok(!sameSources(undefined,files));
+ // The live release was published under the older id rule (modified times hashed in); the same sources publish nothing.
+ const kb={...knowledge(50),info:{sourceFiles:touched}},live=database();
+ live.db.exec('CREATE TABLE knowledge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+ const old='0123456789abcdef0123';
+ live.db.prepare('INSERT INTO knowledge_meta VALUES (?,?)').run('active',JSON.stringify({release:old,info:{sourceFiles:files,storage:'table'}}));
+ live.db.prepare('INSERT INTO knowledge_meta VALUES (?,?)').run('search:'+old,'{}');
+ const result=await publishRelease(live.query,{kb,release:releaseId(touched)});
+ assert.deepEqual(result,{release:old,alreadyActive:true});assert.equal(live.written(),0);
+});
+
+test('the size ceiling: a publish that would take the database past 400 MB is refused with a plain reason',()=>{
+ const ceiling=400000000;
+ assert.equal(noRoom({size:199081984,bytes:58998784,ceiling,what:'release x'}),null,'today: 199.1 MB + 59.0 MB fits');
+ assert.equal(noRoom({size:341001216,bytes:58998784,ceiling,what:'release x'}),null,'exactly 400 MB still fits');
+ const refused=noRoom({size:350000000,bytes:58998784,ceiling,what:'release x'});
+ assert.match(refused,/^Not starting release x: the knowledge database is 350\.0 MB and this adds about 59\.0 MB, which would pass the 400\.0 MB ceiling/);
+ assert.match(refused,/Nothing was written\..*keep rule.*owner's yes/);
+ for(const unknown of [{size:NaN,bytes:1},{size:1,bytes:NaN}])assert.match(noRoom({...unknown,ceiling,what:'the move'}),/^Not starting the move: the database size or the size of what it adds is unknown\. Nothing was written/);
+});

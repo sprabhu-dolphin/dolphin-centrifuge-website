@@ -10,14 +10,16 @@
 // Cloudflare step by step and stops before a step that would take its own total for the UTC day past 40,000 rows
 // written or 1,000,000 rows read; the same command continues after 00:00 UTC (7 PM Eastern). Rows actually read and
 // written come from D1's own per-statement counts and are kept in write-ledger.json.
+// Size ceiling (owner order 2026-12-04): Cloudflare's free plan stops a D1 database at 500 MB. The publisher reads the
+// database's size from Cloudflare's database API (never a query inside it) and refuses to start a new release, or a
+// move, that would take it past 400 MB by the size measured on the local copy.
 import {writeFile,readFile,mkdir} from 'node:fs/promises';
-import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {Knowledge} from './knowledge.mjs';
-import {publishRelease,moveActiveToTable,rowsOf,dailyShare,StopForToday} from './publish-core.mjs';
+import {publishRelease,moveActiveToTable,rowsOf,dailyShare,StopForToday,releaseId,sameSources,noRoom} from './publish-core.mjs';
 import {localD1,measurePublish,measureMove,planTotals} from './local-d1.mjs';
 
-export const DAILY_ROWS_WRITTEN=40000,DAILY_ROWS_READ=1000000;
+export const DAILY_ROWS_WRITTEN=40000,DAILY_ROWS_READ=1000000,SIZE_CEILING_BYTES=400000000;
 const account='b421c569a13f32171251c80aa3c491a0',database='fc438771-53ef-4ea6-b9d2-a1927fe9ba68';
 const endpoint=`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}/query`;
 const args=process.argv.slice(2),localDir=args.includes('--local')?path.resolve(args[args.indexOf('--local')+1]):null,planOnly=args.includes('--plan'),moveActive=args.includes('--move-active');
@@ -30,9 +32,23 @@ async function cloudQuery(sql,params=[]){
  }
 }
 
+// The database's size now, from Cloudflare's database API: no query runs inside the database.
+async function databaseSize(){
+ const r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}`,{headers:{authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},signal:AbortSignal.timeout(30000)});
+ const j=await r.json().catch(()=>null),size=Number(j?.result?.file_size);
+ if(!r.ok||!j?.success||!Number.isFinite(size))throw new Error('Cloudflare did not return the database size (HTTP '+r.status+')');
+ return size;
+}
+// Stop before writing anything when the database would pass the ceiling.
+async function refuseIfTooBig(bytes,what){
+ let size=NaN;try{size=await databaseSize();}catch(error){console.log(error.message);}
+ const reason=noRoom({size,bytes,ceiling:SIZE_CEILING_BYTES,what});if(reason){console.log(reason);process.exit(2);}
+ console.log(JSON.stringify({databaseBytes:size,addsBytes:bytes,ceilingBytes:SIZE_CEILING_BYTES}));
+}
+
 const out=path.join(process.env.LOCALAPPDATA,'Dolphin','Central','cloud-publish');await mkdir(out,{recursive:true});
 const kb=new Knowledge({captureSources:true});console.log('Reading private source snapshot');await kb.load();
-const release=createHash('sha256').update(JSON.stringify(kb.info.sourceFiles)).digest('hex').slice(0,20);
+const release=releaseId(kb.info.sourceFiles);
 
 if(localDir){
  await mkdir(localDir,{recursive:true});const local=await localD1(localDir);
@@ -45,25 +61,30 @@ const ledgerFile=path.join(out,'write-ledger.json');let ledger={};try{ledger=JSO
 if(moveActive){
  // Counted on a local copy holding today's snapshot as an old-style release; the live copy reads the active release.
  const plan=await measureMove(kb,release),total=planTotals(plan);
- console.log(JSON.stringify({move:{rowsWritten:total.written,rowsRead:total.read,steps:plan.size,shares:{written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}}}));
+ console.log(JSON.stringify({move:{rowsWritten:total.written,rowsRead:total.read,bytes:plan.bytes,steps:plan.size,shares:{written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}}}));
  if(planOnly)process.exit(0);
  const share=dailyShare({plan,ledger,written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ});
  const before=async step=>share.before(step);
  async function cloud(sql,params){const result=await cloudQuery(sql,params);share.record(rowsOf(result));await writeFile(ledgerFile,JSON.stringify(ledger,null,1));return result;}
  const start={...share.day()};
+ const current=JSON.parse((await cloud("SELECT value FROM knowledge_meta WHERE key='active'"))[0].results[0]?.value||'null');
+ if(current?.info?.storage!=='table')await refuseIfTooBig(plan.bytes||NaN,'the move');
  try{const result=await moveActiveToTable(cloud,{before,log:x=>console.log(JSON.stringify(x))});const d=share.day();console.log(JSON.stringify({...result,thisRun:{rowsRead:d.read-start.read,rowsWritten:d.written-start.written},readToday:d.read,writtenToday:d.written}));}
  catch(error){if(!(error instanceof StopForToday))throw error;console.log(error.message);}
  process.exit(0);
 }
 
 const plan=await measurePublish(kb,release),total=planTotals(plan);
-console.log(JSON.stringify({release,plan:{rowsWritten:total.written,rowsRead:total.read,searchIndex:plan.get('index')||{read:0,written:0},passages:kb.docs.length,steps:plan.size,shares:{written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}}}));
+console.log(JSON.stringify({release,plan:{rowsWritten:total.written,rowsRead:total.read,searchIndex:plan.get('index')||{read:0,written:0},bytes:plan.bytes,passages:kb.docs.length,steps:plan.size,shares:{written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}}}));
 if(planOnly)process.exit(0);
 
 const share=dailyShare({plan,ledger,written:DAILY_ROWS_WRITTEN,read:DAILY_ROWS_READ}),before=async step=>share.before(step);
 async function cloud(sql,params){const result=await cloudQuery(sql,params);share.record(rowsOf(result));await writeFile(ledgerFile,JSON.stringify(ledger,null,1));return result;}
+// A release with the active one's sources writes nothing, so it needs no room; anything else is checked first.
+const current=JSON.parse((await cloud("SELECT value FROM knowledge_meta WHERE key='active'"))[0].results[0]?.value||'null');
+if(!(current&&(current.release===release||sameSources(current.info?.sourceFiles,kb.info.sourceFiles))))await refuseIfTooBig(plan.bytes||NaN,'release '+release);
 try{
  const result=await publishRelease(cloud,{kb,release,before,log:x=>console.log(JSON.stringify(x))});
  if(!result.alreadyActive)await writeFile(path.join(out,'published-release.json'),JSON.stringify({release,info:result.info,publishedAt:new Date().toISOString()},null,2));
- console.log(JSON.stringify({release,alreadyActive:!!result.alreadyActive,searchIndex:result.searchIndex,writtenToday:share.day().written,readToday:share.day().read}));
+ console.log(JSON.stringify({release:result.release,alreadyActive:!!result.alreadyActive,searchIndex:result.searchIndex,writtenToday:share.day().written,readToday:share.day().read}));
 }catch(error){if(!(error instanceof StopForToday))throw error;console.log(error.message);}
