@@ -39,7 +39,7 @@ const CORS_HEADERS = {
   'Content-Type': 'application/json',
 };
 
-export default {
+const worker = {
   async fetch(request, env, ctx) {
 
     // ── CORS preflight ───────────────────────────────────────
@@ -145,6 +145,26 @@ export default {
 
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(handleScheduledLeadMonitor(controller, env));
+  },
+};
+
+// The site reaches this Worker through its own domain: Cloudflare routes dolphincentrifuge.com/_f/* and
+// www.dolphincentrifuge.com/_f/* here (owner approval 2026-12-04), so the workers.dev address can be shut once old cached
+// pages stop posting to it. The prefix is removed before anything else sees the request.
+const SITE_ROUTE_PREFIX = '/_f';
+export function stripSiteRoutePrefix(request) {
+  const url = new URL(request.url);
+  if (url.pathname !== SITE_ROUTE_PREFIX && !url.pathname.startsWith(SITE_ROUTE_PREFIX + '/')) return request;
+  url.pathname = url.pathname.slice(SITE_ROUTE_PREFIX.length) || '/';
+  return new Request(url.toString(), request);
+}
+
+export default {
+  fetch(request, env, ctx) {
+    return worker.fetch(stripSiteRoutePrefix(request), env, ctx);
+  },
+  scheduled(controller, env, ctx) {
+    return worker.scheduled(controller, env, ctx);
   },
 };
 

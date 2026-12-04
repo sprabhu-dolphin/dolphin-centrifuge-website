@@ -29,3 +29,14 @@ test('empty attribution gives an empty object, not null', () => {
   assert.equal(compactEventAttribution({}), '{}');
   assert.equal(compactEventAttribution(undefined), '{}');
 });
+
+import { stripSiteRoutePrefix } from './index.js';
+test('site route prefix /_f is removed, nothing else changes', () => {
+  const r = (u) => stripSiteRoutePrefix(new Request(u, { method: 'POST', body: 'x' }));
+  assert.equal(new URL(r('https://dolphincentrifuge.com/_f/track/pageview?a=1').url).pathname + new URL(r('https://dolphincentrifuge.com/_f/track/pageview?a=1').url).search, '/track/pageview?a=1');
+  assert.equal(new URL(r('https://dolphincentrifuge.com/_f').url).pathname, '/');
+  assert.equal(new URL(r('https://dolphincentrifuge.com/_f/').url).pathname, '/');
+  assert.equal(new URL(r('https://x.workers.dev/track/pageview').url).pathname, '/track/pageview');
+  assert.equal(new URL(r('https://x.workers.dev/_foo').url).pathname, '/_foo');
+  assert.equal(r('https://dolphincentrifuge.com/_f/x').method, 'POST');
+});
