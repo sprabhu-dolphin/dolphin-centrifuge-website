@@ -11,7 +11,8 @@ import {cleanTemporary,runtimeRoot} from './model.mjs';
 import {checkSchedule,CLOUD_CHECK_MS,POLL_MS} from './agent-schedule.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url)),repo=path.dirname(here),run=promisify(execFile);
-const remote='https://dolphin-central.dolphin-centrifuge.workers.dev';
+// Central is reached under our own domain (owner yes 2026-12-04): engine calls at /central/agent/<op>, staff API at /central/api/*.
+const site='https://dolphincentrifuge.com';
 const port=4412,knowledge=new Knowledge();
 const secretsPath=path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),'DolphinCodex','secrets','central','runtime.dpapi');
 const credentialScript=`$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$b=[IO.File]::ReadAllBytes($env:CENTRAL_SECRETS_FILE);$v=[Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Write([Text.Encoding]::UTF8.GetString($v))`;
@@ -22,7 +23,7 @@ const schedule=checkSchedule();
 await mkdir(runtimeRoot,{recursive:true});
 async function log(message){const p=path.join(runtimeRoot,'runtime.log');try{if((await stat(p)).size>512000){const old=await readFile(p,'utf8');await writeFile(p,old.slice(-128000));}}catch{}await appendFile(p,new Date().toISOString()+' '+message+'\n');}
 async function getSecrets(){if(secrets)return secrets;const r=await run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',credentialScript],{windowsHide:true,env:{...process.env,CENTRAL_SECRETS_FILE:secretsPath},maxBuffer:100000});secrets=JSON.parse(r.stdout);return secrets;}
-async function rpc(operation,data={}){const credentials=await getSecrets();const r=await fetch(remote+'/agent/'+operation,{method:'POST',headers:{authorization:'Bearer '+credentials.agentToken,'content-type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(20000)});const out=await r.json();if(!r.ok)throw new Error('Central connection unavailable ('+r.status+').');return out;}
+async function rpc(operation,data={}){const credentials=await getSecrets();const r=await fetch(site+'/central/agent/'+operation,{method:'POST',headers:{authorization:'Bearer '+credentials.agentToken,'content-type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(20000)});const out=await r.json();if(!r.ok)throw new Error('Central connection unavailable ('+r.status+').');return out;}
 async function ownSession(){if(ownerToken&&Date.now()-ownerTokenAt<10*3600000)return ownerToken;ownerToken=(await rpc('owner-session')).token;ownerTokenAt=Date.now();return ownerToken;}
 async function requestBody(req,max=60000){let text='';for await(const chunk of req){text+=chunk.toString('utf8');if(Buffer.byteLength(text)>max)throw new Error('Request is too long.');}return text;}
 const send=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(value));};
@@ -39,7 +40,7 @@ const server=http.createServer(async(req,res)=>{
   if(pathname.startsWith('/central/api/')){
    if(!['GET','POST'].includes(req.method))return send(res,405,{error:'Method not allowed'});
    const payload=req.method==='POST'?await requestBody(req):undefined;
-   const r=await fetch(remote+pathname+new URL(req.url,'http://127.0.0.1:'+port).search,{method:req.method,headers:{cookie:'central_session='+await ownSession(),'content-type':'application/json',origin:'https://dolphincentrifuge.com'},body:payload,signal:AbortSignal.timeout(30000)});
+   const r=await fetch(site+pathname+new URL(req.url,'http://127.0.0.1:'+port).search,{method:req.method,headers:{cookie:'central_session='+await ownSession(),'content-type':'application/json',origin:'https://dolphincentrifuge.com'},body:payload,signal:AbortSignal.timeout(30000)});
    if(r.status===401){ownerToken='';return send(res,503,{error:'Reconnecting Central. Please try again.'});}
    res.writeHead(r.status,{'content-type':'application/json','cache-control':'no-store'});return res.end(await r.text());
   }
