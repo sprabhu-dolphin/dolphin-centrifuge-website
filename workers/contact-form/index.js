@@ -155,6 +155,10 @@ const ADMIN_LIST_LIMIT = 10000;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// Phone number with spaces, dashes, brackets, dots and plus removed. The SAME expression is indexed in
+// schema-read-bounds-v1.sql, so a lookup on it is an index search instead of a scan of every row.
+const phoneNormSql = (column) => `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${column},' ',''),'-',''),'(',''),')',''),'.',''),'+','')`;
+
 function endExclusiveDate(end) {
   // `end` is an inclusive YYYY-MM-DD; return the next UTC day for a `< ?` compare.
   const d = new Date(`${end}T00:00:00.000Z`);
@@ -165,10 +169,22 @@ function endExclusiveDate(end) {
 // Build an optional date-range WHERE fragment for `column` from ?start=&end=.
 // Only well-formed YYYY-MM-DD values are honored; values bind as parameters
 // (the column name is caller-controlled, never user input).
-function buildDateFilter(request, column) {
+// Event tables (visitor_events, visitor_profiles) grow without bound and every dashboard load scans them, so a request
+// without dates reads the last EVENT_DEFAULT_DAYS days and a start date older than EVENT_MAX_DAYS is moved up to it
+// (the dashboard's "all" preset used to send no dates and read every event ever stored). Leads and calls are small and
+// kept forever, so they pass no window and are never cut.
+const EVENT_WINDOW = { defaultDays: 30, maxDays: 92 };
+
+function buildDateFilter(request, column, window) {
   const url = new URL(request.url);
-  const start = url.searchParams.get('start');
+  let start = url.searchParams.get('start');
   const end = url.searchParams.get('end');
+  if (window) {
+    const floor = new Date(Date.now() - window.maxDays * 86400000).toISOString().slice(0, 10);
+    const standard = new Date(Date.now() - window.defaultDays * 86400000).toISOString().slice(0, 10);
+    if (!start || !ISO_DATE_RE.test(start)) start = standard;
+    else if (start < floor) start = floor;
+  }
   let clause = '';
   const binds = [];
   if (start && ISO_DATE_RE.test(start)) { clause += ` AND ${column} >= ?`; binds.push(start); }
@@ -208,7 +224,7 @@ async function handleAdminGet(request, env) {
         FROM submissions s
         LEFT JOIN visitor_profiles vp
           ON s.attribution_visitor_id = vp.visitor_id
-        WHERE s.deleted = 0${f.clause}
+        WHERE +s.deleted = 0${f.clause}
         ORDER BY s.created_at DESC
         LIMIT ${ADMIN_LIST_LIMIT}
       `).bind(...f.binds).all();
@@ -217,7 +233,7 @@ async function handleAdminGet(request, env) {
       if (!isMissingColumnError(joinErr)) throw joinErr;
       const f = buildDateFilter(request, 'created_at');
       const response = await env.DB.prepare(
-        `SELECT * FROM submissions WHERE deleted = 0${f.clause} ORDER BY created_at DESC LIMIT ${ADMIN_LIST_LIMIT}`
+        `SELECT * FROM submissions WHERE +deleted = 0${f.clause} ORDER BY created_at DESC LIMIT ${ADMIN_LIST_LIMIT}`
       ).bind(...f.binds).all();
       results = response.results;
     }
@@ -329,7 +345,7 @@ async function handleAdminVisitorsGet(request, env) {
   }
 
   try {
-    const f = buildDateFilter(request, 'last_seen_at');
+    const f = buildDateFilter(request, 'last_seen_at', EVENT_WINDOW);
     const { results } = await env.DB.prepare(`
       SELECT *
       FROM visitor_profiles
@@ -560,6 +576,9 @@ async function callsFeedConnected(env) {
   }
 }
 
+// The voicemail ingest script sends at most 100 records a run.
+const CALL_INGEST_MAX_RECORDS = 100;
+
 async function handleAdminCallIngest(request, env) {
   if (!(await isAdminAuthorized(request, env))) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
@@ -584,6 +603,11 @@ async function handleAdminCallIngest(request, env) {
   if (!cleanRecords.length) {
     return new Response(JSON.stringify({ error: 'No call records provided' }), {
       status: 400, headers: CORS_HEADERS,
+    });
+  }
+  if (cleanRecords.length > CALL_INGEST_MAX_RECORDS) {
+    return new Response(JSON.stringify({ error: `Send at most ${CALL_INGEST_MAX_RECORDS} call records per request` }), {
+      status: 413, headers: CORS_HEADERS,
     });
   }
 
@@ -706,7 +730,7 @@ async function handleAdminSummary(request, env) {
     // so download/exit-link events added later don't inflate the pageview count).
     let pageviews = 0, visitors = 0, sessions = 0;
     try {
-      const ev = buildDateFilter(request, 'created_at');
+      const ev = buildDateFilter(request, 'created_at', EVENT_WINDOW);
       const r = await env.DB.prepare(
         `SELECT COUNT(*) AS pv, COUNT(DISTINCT visitor_id) AS v, COUNT(DISTINCT session_id) AS s
          FROM visitor_events WHERE event_type = 'pageview'${ev.clause}`
@@ -723,7 +747,7 @@ async function handleAdminSummary(request, env) {
     try {
       const sf = buildDateFilter(request, 'created_at');
       const r = await env.DB.prepare(
-        `SELECT COUNT(*) AS n FROM submissions WHERE deleted = 0${sf.clause}`
+        `SELECT COUNT(*) AS n FROM submissions WHERE +deleted = 0${sf.clause}`
       ).bind(...sf.binds).first();
       leads = Number(r?.n || 0);
     } catch (subErr) {
@@ -1114,9 +1138,10 @@ async function pullTrafficHealthD1(env, startDate, endExclusive) {
         SUM(CASE WHEN source = 'google' AND medium = 'organic' THEN 1 ELSE 0 END) AS google_organic_profiles,
         SUM(CASE WHEN source = 'googleads' THEN 1 ELSE 0 END) AS googleads_profiles
       FROM visitor_profiles
-      WHERE first_seen_at >= ?
+      WHERE last_seen_at >= ?
+        AND first_seen_at >= ?
         AND first_seen_at < ?
-    `).bind(startDate, endExclusive).first();
+    `).bind(startDate, startDate, endExclusive).first();
     summary.newProfiles = Number(row?.new_profiles || 0);
     summary.googleOrganicProfiles = Number(row?.google_organic_profiles || 0);
     summary.googleAdsProfiles = Number(row?.googleads_profiles || 0);
@@ -1128,7 +1153,7 @@ async function pullTrafficHealthD1(env, startDate, endExclusive) {
     const row = await env.DB.prepare(`
       SELECT COUNT(*) AS submissions
       FROM submissions
-      WHERE deleted = 0
+      WHERE +deleted = 0
         AND created_at >= ?
         AND created_at < ?
         AND ${D1_TEST_EXCLUSION_SQL}
@@ -1355,7 +1380,7 @@ async function pullLeadMonitorD1(env, startDate, endExclusive) {
           AND lower(coalesce(attribution_medium,'')) IN ('cpc','ppc','paid','paidsearch','paid_search'))
       THEN 1 ELSE 0 END AS paid
     FROM submissions
-    WHERE deleted = 0
+    WHERE +deleted = 0
       AND created_at >= ?
       AND created_at < ?
       AND ${D1_TEST_EXCLUSION_SQL}
@@ -1773,7 +1798,7 @@ async function handleAdminPages(request, env) {
   }
   const out = { success: true, top: [], entry: [], exit: [] };
   try {
-    const f = buildDateFilter(request, 'created_at');
+    const f = buildDateFilter(request, 'created_at', EVENT_WINDOW);
     const where = `event_type = 'pageview'${f.clause}`;
     const tolerate = (e) => { if (!isMissingColumnError(e) && !isMissingTableError(e)) throw e; };
 
@@ -2396,7 +2421,7 @@ async function loadWeeklyReportBuckets(env, since) {
           COUNT(*) AS form_leads,
           ${gradeColumns}
         FROM submissions
-        WHERE deleted = 0 AND created_at >= ?
+        WHERE +deleted = 0 AND created_at >= ?
         GROUP BY week_start
       ),
       event_weeks AS (
@@ -2484,7 +2509,8 @@ async function handleAdminWeeklyReport(request, env) {
   let funnelWindow;
   try { funnelWindow = chatgptFunnelWindow(url, new Date(), days); }
   catch (error) { return Response.json({ error: error.message }, { status: 400, headers: CORS_HEADERS }); }
-  const noCache = truthyParam(url.searchParams.get('nocache'));
+  // The read-only report token gets the 15-minute cache always; only the admin token may force a fresh (expensive) read.
+  const noCache = truthyParam(url.searchParams.get('nocache')) && await tokenMatchesHash(bearerTokenFromRequest(request), env.DC_ADMIN_TOKEN_HASH);
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const generatedAt = new Date().toISOString();
   const now = new Date();
@@ -2503,7 +2529,7 @@ async function handleAdminWeeklyReport(request, env) {
           vp.contact_name, vp.contact_company
         FROM submissions s
         LEFT JOIN visitor_profiles vp ON s.attribution_visitor_id = vp.visitor_id
-        WHERE s.deleted = 0 AND s.created_at >= ?
+        WHERE +s.deleted = 0 AND s.created_at >= ?
         ORDER BY s.created_at DESC
         LIMIT 500
       `).bind(since).all();
@@ -2516,7 +2542,7 @@ async function handleAdminWeeklyReport(request, env) {
                s.attribution_source, s.attribution_medium, s.attribution_gclid,
                s.attribution_landing_page, s.form_type
         FROM submissions s
-        WHERE s.deleted = 0 AND s.created_at >= ?
+        WHERE +s.deleted = 0 AND s.created_at >= ?
         ORDER BY s.created_at DESC LIMIT 500
       `).bind(since).all();
       leads = (results || []).map(r => ({ ...r, grade: null }));
@@ -2536,7 +2562,7 @@ async function handleAdminWeeklyReport(request, env) {
           SUM(CASE WHEN grade = 'C' THEN 1 ELSE 0 END) AS grade_c,
           SUM(CASE WHEN grade IS NULL OR grade NOT IN ('A','B','C') THEN 1 ELSE 0 END) AS ungraded
         FROM submissions
-        WHERE deleted = 0 AND created_at >= ?
+        WHERE +deleted = 0 AND created_at >= ?
       `).bind(since).all();
       const row = gradeRows[0] || {};
       formLeadCount = Number(row.form_leads || 0);
@@ -2548,7 +2574,7 @@ async function handleAdminWeeklyReport(request, env) {
     } catch (e) {
       if (!isMissingColumnError(e) && !isMissingTableError(e)) throw e;
       const { results: countRows } = await env.DB.prepare(
-        `SELECT COUNT(*) AS form_leads FROM submissions WHERE deleted = 0 AND created_at >= ?`
+        `SELECT COUNT(*) AS form_leads FROM submissions WHERE +deleted = 0 AND created_at >= ?`
       ).bind(since).all();
       formLeadCount = Number(countRows[0]?.form_leads || leads.length || 0);
       ungraded = formLeadCount;
@@ -2909,17 +2935,35 @@ async function findCallPhoneMatch(env, callerDigits) {
     return { status: 'unmatched', confidence: '', submissionId: null, visitorId: '', submission: null };
   }
 
+  // Candidate spellings of the same number: with and without the leading 1 of a North American number.
+  const candidates = callerDigits.length === 10 ? [callerDigits, '1' + callerDigits] : [callerDigits];
+  const marks = candidates.map(() => '?').join(',');
+
   try {
+    // Indexed search on the normalised phone, then the same exact comparison as before. A bounded look at the 50 newest
+    // rows catches numbers written with letters or extensions that the index expression does not normalise.
     const response = await env.DB.prepare(`
       SELECT
         id, created_at, first_name, last_name, company, email, phone, form_type,
         attribution_visitor_id, attribution_visitor_first_seen_at
       FROM submissions
-      WHERE deleted = 0 AND COALESCE(phone, '') != ''
+      WHERE +deleted = 0 AND ${phoneNormSql('phone')} IN (${marks})
       ORDER BY created_at DESC
-      LIMIT 1000
-    `).all();
-    const rows = response.results || [];
+      LIMIT 20
+    `).bind(...candidates).all();
+    let rows = response.results || [];
+    if (!rows.some((row) => normalizePhoneDigits(row.phone) === callerDigits)) {
+      const recent = await env.DB.prepare(`
+        SELECT
+          id, created_at, first_name, last_name, company, email, phone, form_type,
+          attribution_visitor_id, attribution_visitor_first_seen_at
+        FROM submissions
+        WHERE +deleted = 0 AND COALESCE(phone, '') != ''
+        ORDER BY id DESC
+        LIMIT 50
+      `).all();
+      rows = rows.concat(recent.results || []);
+    }
     for (const row of rows) {
       if (normalizePhoneDigits(row.phone) === callerDigits) {
         return {
@@ -2936,14 +2980,20 @@ async function findCallPhoneMatch(env, callerDigits) {
   }
 
   try {
+    // Partial index: only profiles that have a contact phone are indexed, so this never walks the whole profile table.
     const response = await env.DB.prepare(`
       SELECT visitor_id, contact_phone
       FROM visitor_profiles
-      WHERE COALESCE(contact_phone, '') != ''
-      ORDER BY last_seen_at DESC
-      LIMIT 1000
-    `).all();
-    const rows = response.results || [];
+      WHERE contact_phone != '' AND ${phoneNormSql('contact_phone')} IN (${marks})
+      LIMIT 20
+    `).bind(...candidates).all();
+    let rows = response.results || [];
+    if (!rows.some((row) => normalizePhoneDigits(row.contact_phone) === callerDigits)) {
+      const withPhone = await env.DB.prepare(`
+        SELECT visitor_id, contact_phone FROM visitor_profiles WHERE contact_phone != '' LIMIT 50
+      `).all();
+      rows = rows.concat(withPhone.results || []);
+    }
     for (const row of rows) {
       if (normalizePhoneDigits(row.contact_phone) === callerDigits) {
         return {
@@ -4524,9 +4574,9 @@ async function handleFormSubmit(request, env, ctx) {
         const { results: matches } = await env.DB.prepare(`
           SELECT id, first_name, last_name, company, email, created_at
           FROM submissions
-          WHERE deleted = 0 AND (
+          WHERE +deleted = 0 AND (
             LOWER(email) = LOWER(?)
-            OR REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')','') = ?
+            OR ${phoneNormSql('phone')} = ?
             OR LOWER(company) = LOWER(?)
           )
           ORDER BY created_at DESC

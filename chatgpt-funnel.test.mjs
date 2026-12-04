@@ -3,7 +3,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import worker from './workers/contact-form/index.js';
-import { CHATGPT_FUNNEL_SQL, chatgptFunnelWindow, summarizeChatgptFunnel, loadChatgptFunnel } from './workers/contact-form/chatgpt-funnel.mjs';
+import { CHATGPT_FUNNEL_SQL, funnelBinds, chatgptFunnelWindow, summarizeChatgptFunnel, loadChatgptFunnel } from './workers/contact-form/chatgpt-funnel.mjs';
 const window = { start: '2026-10-04T04:00:00.000Z', end_exclusive: '2026-10-11T04:00:00.000Z' };
 function fixture() {
   const db = new DatabaseSync(':memory:');
@@ -27,7 +27,7 @@ test('session funnel separates ad attribution, page reach and engagement without
   add('google', { source: 'google', medium: 'cpc' });
   add('outside', { at: window.end_exclusive });
   add('query-not-page', { tag: 'waste_oil_a', path: '/waste-oil/?next=/contact-for-alfa-laval-centrifuges/' });
-  const report = summarizeChatgptFunnel(db.prepare(CHATGPT_FUNNEL_SQL).all(window.start, window.end_exclusive), window);
+  const report = summarizeChatgptFunnel(db.prepare(CHATGPT_FUNNEL_SQL).all(...funnelBinds(window)), window);
   assert.equal(report.coverage.observed_paid_sessions, 5);
   assert.equal(report.coverage.missing_session_pageviews, 3);
   assert.equal(report.coverage.missing_ad_tag_sessions, 1);
@@ -63,7 +63,7 @@ test('excludes whole internal sessions and historical sessions from visitors wit
   lead.run('2026-10-12T12:00:00.000Z', '', '', '{}', 'tester@example.org', '', '');
   lead.run('2026-10-12T12:00:00.000Z', 'customer', 'one', '{}', 'buyer@real.invalid', 'Buyer', 'Person');
   lead.run('2026-10-12T12:00:00.000Z', 'form-staff', 'marked-on-form', '{"openai_ads":{"internal":true}}', 'staff@real.invalid', '', '');
-  const report = summarizeChatgptFunnel(db.prepare(CHATGPT_FUNNEL_SQL).all(window.start, window.end_exclusive), window);
+  const report = summarizeChatgptFunnel(db.prepare(CHATGPT_FUNNEL_SQL).all(...funnelBinds(window)), window);
   assert.equal(report.coverage.observed_paid_sessions, 4);
   assert.equal(report.coverage.paid_pageviews, 5);
   assert.equal(report.coverage.missing_session_pageviews, 1);

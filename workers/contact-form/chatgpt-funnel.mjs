@@ -5,7 +5,7 @@ const FORMS = ['/contact-for-alfa-laval-centrifuges/', '/used-oil/', '/alfa-lava
 export const CHATGPT_FUNNEL_SQL = `
 WITH internal_sessions AS (
   SELECT DISTINCT visitor_id, session_id FROM visitor_events
-  WHERE CASE WHEN json_valid(visitor_context_json) THEN json_extract(visitor_context_json,'$.internal') = 1 ELSE 0 END
+  WHERE created_at >= ? AND created_at < ? AND CASE WHEN json_valid(visitor_context_json) THEN json_extract(visitor_context_json,'$.internal') = 1 ELSE 0 END
   UNION
   SELECT attribution_visitor_id, attribution_session_id FROM submissions
   WHERE CASE WHEN json_valid(attribution_raw_json) THEN
@@ -37,6 +37,16 @@ FROM session_events WHERE paid_pageviews>0 GROUP BY 1
 UNION ALL
 SELECT '(coverage)', 0, 0, 0, 0, coalesce(sum(paid_view),0) FROM window_events WHERE coalesce(trim(session_id),'')=''
 `;
+
+// Parameters in the order the SQL asks for them. The internal-session lookup is limited to the window plus one day on each
+// side (a session that straddles the window edge still counts as one whole session); before 2026-12-04 it read every event
+// ever stored.
+export function funnelBinds(window) {
+  const day = 86400000;
+  const before = new Date(new Date(window.start).getTime() - day).toISOString();
+  const after = new Date(new Date(window.end_exclusive).getTime() + day).toISOString();
+  return [before, after, window.start, window.end_exclusive];
+}
 
 export function chatgptFunnelWindow(url, now = new Date(), days = 14) {
   const startParam = url.searchParams.get('funnel_start');
@@ -92,7 +102,7 @@ export function summarizeChatgptFunnel(rows, window) {
 
 export async function loadChatgptFunnel(db, window) {
   try {
-    const result = await db.prepare(CHATGPT_FUNNEL_SQL).bind(window.start, window.end_exclusive).all();
+    const result = await db.prepare(CHATGPT_FUNNEL_SQL).bind(...funnelBinds(window)).all();
     return summarizeChatgptFunnel(result.results || [], window);
   } catch {
     return { status: 'unavailable', window, coverage: null, by_ad: null };
