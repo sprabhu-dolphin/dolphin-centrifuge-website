@@ -1,38 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {publishRelease,writeShare,StopForToday,rowsOf} from './publish-core.mjs';
+import {publishRelease,dailyShare,StopForToday,rowsOf} from './publish-core.mjs';
 
 // A D1-shaped query over SQLite: one result per statement, rows written as the statement's changes (SQLite reports the
-// previous statement's count after a CREATE, so a CREATE counts 0, as in D1).
-function database(){
- const db=new DatabaseSync(':memory:');let written=0;
- const one=(sql,params=[])=>{const st=db.prepare(sql);if(st.columns().length){const results=st.all(...params);return {results,meta:{rows_read:results.length,rows_written:0}};}const r=st.run(...params),n=/^s*CREATE/i.test(sql)?0:Number(r.changes);written+=n;return {results:[],meta:{rows_read:0,rows_written:n}};};
+// previous statement's count after a CREATE, so a CREATE counts 0, as in D1). readsPerWrite stands for the full-text
+// merges that make a write statement read rows too.
+function database({readsPerWrite=0}={}){
+ const db=new DatabaseSync(':memory:');let written=0,read=0;
+ const one=(sql,params=[])=>{const st=db.prepare(sql);if(st.columns().length){const results=st.all(...params);read+=results.length;return {results,meta:{rows_read:results.length,rows_written:0}};}const r=st.run(...params),n=/^\s*CREATE/i.test(sql)?0:Number(r.changes);written+=n;read+=n*readsPerWrite;return {results:[],meta:{rows_read:n*readsPerWrite,rows_written:n}};};
  const query=async(sql,params=[])=>Array.isArray(sql)?sql.map(s=>one(s)):[one(sql,params)];
- return {db,query,written:()=>written};
+ return {db,query,written:()=>written,read:()=>read};
+}
+// Publish into a fresh copy, counting each step's rows read and written, as measurePublish does on Miniflare.
+async function measure(kb,options){
+ const local=database(options),plan=new Map();let step='schema';
+ await publishRelease(async(sql,p)=>{const r=await local.query(sql,p),rows=rowsOf(r),v=plan.get(step)||{read:0,written:0};v.read+=rows.read;v.written+=rows.written;plan.set(step,v);return r;},{kb,release,before:async s=>{step=s;}});
+ return plan;
+}
+const days=ledger=>Object.entries(ledger).filter(([k])=>!k.startsWith('_'));
+// Run the publish one "day" at a time until it is active, as the same command run again after 00:00 UTC does.
+async function publishOverDays(kb,plan,live,limits){
+ const ledger={};let date=1,runs=0,done=null;
+ while(!done&&runs<20){
+  runs++;const share=dailyShare({plan,ledger,...limits,today:()=>'2026-12-'+String(date).padStart(2,'0')});
+  try{done=await publishRelease(async(sql,p)=>{const r=await live.query(sql,p);share.record(rowsOf(r));return r;},{kb,release,before:async s=>share.before(s)});}
+  catch(error){if(!(error instanceof StopForToday))throw error;assert.match(error.message,/Run the same command after 00:00 UTC/);date++;}
+ }
+ return {done,runs,ledger};
 }
 const words='bowl seal ring leak oil water outlet gravity disc bearing grinding noise vibration lock torque friction motor sludge discharge valve'.split(' ');
-function knowledge(n){
- const docs=Array.from({length:n},(_,i)=>({id:'d'+i,title:'Manual '+words[i%words.length],heading:words[(i*7)%words.length],text:Array.from({length:30},(_,j)=>words[(i*j+3)%words.length]).join(' '),url:'manual:'+i,kind:i%3?'manual':'website',date:'2026-12-04'}));
+function knowledge(n,words_=30){
+ const docs=Array.from({length:n},(_,i)=>({id:'d'+i,title:'Manual '+words[i%words.length],heading:words[(i*7)%words.length],text:Array.from({length:words_},(_,j)=>words[(i*j+3)%words.length]).join(' '),url:'manual:'+i,kind:i%3?'manual':'website',date:'2026-12-04'}));
  return {docs,info:{sourceFiles:[{name:'NOTES.json',sha256:'x'}]},sourceContents:['{"notes":"'+'x'.repeat(60000)+'"}'],writingGuide:'Write briefly.',wording:[]};
 }
 const release='abcdef0123456789abcd';
 
-test('a publish counted on a local copy goes up within the daily share over several days and then activates',async()=>{
+test('a publish counted on a local copy goes up within the daily write share over several days and then activates',async()=>{
  const kb=knowledge(4000);
- // The count before the start: the same publish on a throwaway copy.
- const local=database(),plan=new Map();let step='schema';
- await publishRelease(async(sql,p)=>{const r=await local.query(sql,p);plan.set(step,(plan.get(step)||0)+rowsOf(r).written);return r;},{kb,release,before:async s=>{step=s;}});
- const total=[...plan.values()].reduce((a,b)=>a+b,0);assert.ok(total>4000,'plan counted '+total);
- const limit=Math.max(Math.ceil(total/2.5),Math.ceil(Math.max(...plan.values())*1.25*1.5)),live=database(),ledger={};let date=1,runs=0,done=null;
- while(!done&&runs<10){
-  runs++;const share=writeShare({plan,ledger,limit,today:()=>'2026-12-0'+date});
-  try{done=await publishRelease(async(sql,p)=>{const r=await live.query(sql,p);share.record(rowsOf(r));return r;},{kb,release,before:async s=>share.before(s)});}
-  catch(error){if(!(error instanceof StopForToday))throw error;assert.match(error.message,/Run the same command after 00:00 UTC/);date++;}
- }
+ const plan=await measure(kb),total=[...plan.values()].reduce((a,v)=>a+v.written,0);assert.ok(total>4000,'plan counted '+total);
+ const limit=Math.max(Math.ceil(total/2.5),Math.ceil(Math.max(...[...plan.values()].map(v=>v.written))*1.25*1.5)),live=database();
+ const {done,runs,ledger}=await publishOverDays(kb,plan,live,{written:limit,read:1e9});
  assert.ok(done&&!done.alreadyActive,'published');assert.ok(runs>=2,'took '+runs+' days');
- for(const [day,d] of Object.entries(ledger))assert.ok(d.written<=limit,day+' wrote '+d.written+' of '+limit);
- assert.equal(Object.values(ledger).reduce((a,d)=>a+d.written,0),live.written());
+ for(const [day,d] of days(ledger))assert.ok(d.written<=limit,day+' wrote '+d.written+' of '+limit);
+ assert.equal(days(ledger).reduce((a,[,d])=>a+d.written,0),live.written());
  assert.equal(live.db.prepare('SELECT count(*) AS n FROM knowledge_search WHERE release=?').get(release).n,4000);
  assert.equal(JSON.parse(live.db.prepare("SELECT value FROM knowledge_meta WHERE key='active'").get().value).release,release);
  assert.ok(live.db.prepare('SELECT value FROM knowledge_meta WHERE key=?').get('search:'+release));
@@ -40,10 +51,39 @@ test('a publish counted on a local copy goes up within the daily share over seve
  const before=live.written();assert.ok((await publishRelease(live.query,{kb,release})).alreadyActive);assert.equal(live.written(),before);
 });
 
-test('the share scales a step up when the live database writes more than the local count',()=>{
- const ledger={},share=writeShare({plan:new Map([['a',100],['b',100]]),ledger,limit:400,today:()=>'d'});
+test('reads have their own daily share: a live database that reads four times the local count still stays within it',async()=>{
+ const kb=knowledge(3000,300);
+ // The local copy is empty; the live one holds earlier releases, so each write also reads (full-text merges).
+ const plan=await measure(kb,{readsPerWrite:1}),planned=[...plan.values()].reduce((a,v)=>a+v.read,0);
+ const read=Math.ceil(planned*1.5),live=database({readsPerWrite:4});
+ const {done,runs,ledger}=await publishOverDays(kb,plan,live,{written:1e9,read});
+ assert.ok(done&&!done.alreadyActive,'published');assert.ok(runs>=3,'took '+runs+' days');
+ // A share is passed by at most one step: the first step of a day is scaled by the default quarter only.
+ const step=Math.max(...[...plan.values()].map(v=>v.read))*4;
+ for(const [day,d] of days(ledger))assert.ok(d.read<=read+step,day+' read '+d.read+' of '+read);
+ assert.equal(days(ledger).reduce((a,[,d])=>a+d.read,0),live.read());
+ assert.equal(live.db.prepare('SELECT count(*) AS n FROM knowledge_search WHERE release=?').get(release).n,3000);
+});
+
+test('the share scales a step up when the live database uses more than the local count, for writes and for reads',()=>{
+ const p=(written,read=0)=>({written,read});
+ const ledger={},share=dailyShare({plan:new Map([['a',p(100)],['b',p(100)]]),ledger,written:400,read:1e9,today:()=>'d'});
  share.before('a');share.record({written:200,read:0});
  assert.throws(()=>share.before('b'),StopForToday,'200 written + 100 planned x 2.2 passes 400');
- const roomy=writeShare({plan:new Map([['a',100]]),ledger:{},limit:125,today:()=>'d'});roomy.before('a');
- assert.throws(()=>writeShare({plan:new Map([['a',101]]),ledger:{},limit:125,today:()=>'d'}).before('a'),/alone needs/);
+ const reads=dailyShare({plan:new Map([['a',p(0,1000)],['b',p(0,1000)]]),ledger:{},written:1e9,read:5000,today:()=>'d'});
+ reads.before('a');reads.record({written:0,read:3000});
+ assert.throws(()=>reads.before('b'),/rows read would pass the share of 5000/,'3000 read + 1000 planned x 3.3 passes 5000');
+ dailyShare({plan:new Map([['a',p(100,100)]]),ledger:{},written:125,read:125,today:()=>'d'}).before('a');
+ assert.throws(()=>dailyShare({plan:new Map([['a',p(101)]]),ledger:{},written:125,read:125,today:()=>'d'}).before('a'),/alone needs about 127 rows written/);
+ assert.throws(()=>dailyShare({plan:new Map([['a',p(1,101)]]),ledger:{},written:125,read:125,today:()=>'d'}).before('a'),/alone needs about 127 rows read/);
+});
+
+test('a step is never planned below the largest step the live database has taken, also on the next day',()=>{
+ const p=(written,read)=>({written,read}),plan=new Map([['a',p(10,1)],['b',p(10,1)],['c',p(10,1)]]),ledger={};
+ let date='d1';const share=()=>dailyShare({plan,ledger,written:1e9,read:40000,today:()=>date});
+ const one=share();one.before('a');one.record({written:10,read:20000});
+ assert.throws(()=>one.before('b'),/about 25000 more rows read would pass the share of 40000 \(20000 read today/,'the local plan says 1 row; the live step read 20,000');
+ date='d2';const two=share();two.before('b');two.record({written:10,read:20000});
+ assert.throws(()=>two.before('c'),StopForToday,'the next day starts from the largest step too');
+ assert.deepEqual(ledger._largestStep,{read:20000,written:10});
 });

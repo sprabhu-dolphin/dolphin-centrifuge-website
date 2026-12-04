@@ -38,7 +38,9 @@ export async function publishRelease(query,{kb,release,before=async()=>{},log=()
  let progress=saved.length?JSON.parse(saved[0].value):null;
  const save=()=>query('INSERT OR REPLACE INTO knowledge_meta VALUES (?,?)',[progressKey,JSON.stringify(progress)]);
  if(!progress||progress.archiveEncoding!=='gzip-base64'){
-  const collision=(await rows('SELECT count(*) AS n FROM knowledge_search WHERE rowid>=? AND rowid<? AND release<>?',[rowBase,rowBase+kb.docs.length,release]))[0].n;
+  // The rowid bounds are written into the statement: with bound parameters the full-text table cannot use them and reads
+  // every row of every release (74,769 rows on a local copy holding four releases; 0 with the bounds inline).
+  const collision=(await rows(`SELECT count(*) AS n FROM knowledge_search WHERE rowid>=${rowBase} AND rowid<${rowBase+kb.docs.length} AND release<>${quote(release)}`))[0].n;
   if(collision)throw new Error('Document identifier range conflicts with another release');
   await before('start');
   // Clear what an interrupted earlier run of this release left, by its own rowid range and archive key (no table scan).
@@ -64,21 +66,31 @@ export async function publishRelease(query,{kb,release,before=async()=>{},log=()
 // D1 reports rows read and written per statement; a query's result holds one entry per statement.
 export const rowsOf=results=>results.reduce((t,r)=>({read:t.read+(Number(r?.meta?.rows_read)||0),written:t.written+(Number(r?.meta?.rows_written)||0)}),{read:0,written:0});
 
-// The publisher's daily write share. plan: rows each step wrote on the local copy. ledger: {"YYYY-MM-DD":{written,
-// read,counted}} from D1's own counts. A step is allowed only if today's rows plus its planned rows, scaled up by how
-// much more the live database has written than planned so far (never less than a quarter more), stay within limit.
+// The publisher's daily shares of rows written and rows read. plan: {read,written} each step used on the local copy.
+// ledger: {"YYYY-MM-DD":{written,read,counted,countedRead}} from D1's own per-statement counts. A step is allowed only
+// if, for both reads and writes, today's rows plus the step's planned rows, scaled up by how much more the live database
+// has used than planned so far today (never less than a quarter more), and never less than a quarter more than the
+// largest step the live database has taken (kept in the ledger across days), stay within the share.
+// Why the largest step: the local engine counts writes as Cloudflare does but not the full-text index's own reads while
+// it inserts, which Cloudflare counts. On 2026-12-03 the two full publishes read 325,269 and 1,291,677 rows in
+// Cloudflare; on a local copy holding the same releases, each insert step of the same publish counts 1 row read.
 export class StopForToday extends Error{}
-export function writeShare({plan,ledger,limit,today=()=>new Date().toISOString().slice(0,10)}){
- let ratio=1.25;const day=()=>ledger[today()]??={written:0,read:0,counted:0};
+export function dailyShare({plan,ledger,written,read,today=()=>new Date().toISOString().slice(0,10)}){
+ const ratio={written:1.25,read:1.25},counted={written:'counted',read:'countedRead'};
+ const day=()=>{const d=ledger[today()]??={written:0,read:0,counted:0};d.countedRead??=0;return d;};
+ const largest=ledger._largestStep??={read:0,written:0},limits={written,read};let current=null;
  return {
   day,
-  record(rows){const d=day();d.written+=rows.written;d.read+=rows.read;},
+  record(rows){const d=day();d.written+=rows.written;d.read+=rows.read;if(current){current.read+=rows.read;current.written+=rows.written;largest.read=Math.max(largest.read,current.read);largest.written=Math.max(largest.written,current.written);}},
   before(step){
-   const d=day(),planned=plan.get(step)||0;if(d.counted>0)ratio=Math.max(1.25,1.1*d.written/d.counted);
-   const need=Math.ceil(planned*ratio);
-   if(need>limit)throw new Error(`Step ${step} alone needs about ${need} rows written, more than the daily share of ${limit}`);
-   if(d.written+need>limit)throw new StopForToday(`Stopped for today before ${step}: about ${need} more rows would pass ${limit} (${d.written} written today, UTC). Run the same command after 00:00 UTC to continue.`);
-   d.counted+=planned;
+   const d=day(),planned=plan.get(step)||{read:0,written:0},need={};
+   for(const kind of ['written','read']){
+    if(d[counted[kind]]>0)ratio[kind]=Math.max(ratio[kind],1.25,1.1*d[kind]/d[counted[kind]]);
+    need[kind]=Math.max(Math.ceil((planned[kind]||0)*ratio[kind]),kind==='read'?Math.ceil(largest.read*1.25):0);
+    if(need[kind]>limits[kind])throw new Error(`Step ${step} alone needs about ${need[kind]} rows ${kind}, more than the daily share of ${limits[kind]}`);
+   }
+   for(const kind of ['written','read'])if(d[kind]+need[kind]>limits[kind])throw new StopForToday(`Stopped for today before ${step}: about ${need[kind]} more rows ${kind} would pass the share of ${limits[kind]} (${d[kind]} ${kind} today, UTC). Run the same command after 00:00 UTC to continue.`);
+   d.counted+=planned.written||0;d.countedRead+=planned.read||0;current={read:0,written:0};
   }
  };
 }
