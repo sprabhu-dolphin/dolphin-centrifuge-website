@@ -1,70 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { onRequest } from './functions/_middleware.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { pagePaths, strayRules, writeStrayRedirects } from './scripts/build-stray-redirects.mjs';
 
-const run = (url, method = 'GET') => {
-  let passed = false;
-  const context = { request: new Request(url, { method }), next: async () => { passed = true; return new Response('page', { status: 200 }); } };
-  return onRequest(context).then((response) => ({ response, passed }));
-};
-
-test('production pages.dev redirects permanently to the same path on the real domain', async () => {
-  for (const [from, to] of [
-    ['https://dolphin-centrifuge-website.pages.dev/', 'https://dolphincentrifuge.com/'],
-    ['https://dolphin-centrifuge-website.pages.dev/used-oil/?a=1', 'https://dolphincentrifuge.com/used-oil/?a=1'],
-    ['https://dolphin-centrifuge-website.pages.dev/sitemap-index.xml', 'https://dolphincentrifuge.com/sitemap-index.xml'],
-    ['https://dolphin-centrifuge-website.pages.dev/images/a/b.webp', 'https://dolphincentrifuge.com/images/a/b.webp'],
-    ['https://dolphin-centrifuge-website.pages.dev/technical-data/centrifuges.v1.json', 'https://dolphincentrifuge.com/technical-data/centrifuges.v1.json'],
-  ]) {
-    const { response, passed } = await run(from);
-    assert.equal(response.status, 301);
-    assert.equal(response.headers.get('location'), to);
-    assert.equal(passed, false);
-  }
-});
-
-test('non-GET requests on pages.dev keep their method with 308', async () => {
-  const { response } = await run('https://dolphin-centrifuge-website.pages.dev/mcp', 'POST');
-  assert.equal(response.status, 308);
-  assert.equal(response.headers.get('location'), 'https://dolphincentrifuge.com/mcp');
-});
-
-test('the real domain, www and preview addresses pass through untouched', async () => {
-  for (const host of ['dolphincentrifuge.com', 'www.dolphincentrifuge.com', '47138a77.dolphin-centrifuge-website.pages.dev', 'my-branch.dolphin-centrifuge-website.pages.dev']) {
-    const { response, passed } = await run(`https://${host}/used-oil/`);
-    assert.equal(passed, true, host);
-    assert.equal(response.status, 200, host);
-  }
-});
-
-test('routes file sends everything except hashed assets through the function', async () => {
-  const { readFileSync } = await import('node:fs');
+test('only the real Function paths run a Function: no catch-all route, no middleware', () => {
   const routes = JSON.parse(readFileSync(new URL('./public/_routes.json', import.meta.url), 'utf8'));
-  assert.deepEqual(routes.include, ['/*']);
-  assert.deepEqual(routes.exclude, ['/_astro/*']);
+  assert.deepEqual(routes.include, ['/central/api/*', '/wp-content/uploads/*', '/api/ads-attribution', '/mcp', '/mcp/*']);
+  assert.deepEqual(routes.exclude, []);
+  assert.equal(existsSync(new URL('./functions/_middleware.js', import.meta.url)), false);
 });
 
-test('stray /1000 and //1000 addresses redirect to the real page when it exists, otherwise fall through', async () => {
-  const pages = new Set(['/decanter-centrifuge/', '/tour/x/']);
-  const env = { ASSETS: { fetch: async (request) => new Response(null, { status: pages.has(new URL(request.url).pathname) ? 200 : 404 }) } };
-  const go = async (url, method = 'GET') => {
-    let passed = false;
-    const response = await onRequest({ request: new Request(url, { method }), env, next: async () => { passed = true; return new Response('x', { status: 404 }); } });
-    return { response, passed };
-  };
-  for (const path of ['/decanter-centrifuge/1000', '/decanter-centrifuge//1000', '/decanter-centrifuge/1000/', '/decanter-centrifuge///1000']) {
-    const { response, passed } = await go(`https://dolphincentrifuge.com${path}`);
-    assert.equal(response.status, 301, path);
-    assert.equal(response.headers.get('location'), 'https://dolphincentrifuge.com/decanter-centrifuge/', path);
-    assert.equal(passed, false);
+test('stray /1000 and //1000 rules cover each existing page and nothing else', () => {
+  const rules = strayRules(['/decanter-centrifuge/', '/tour/x/']);
+  for (const rule of [
+    '/decanter-centrifuge/1000 /decanter-centrifuge/ 301',
+    '/decanter-centrifuge//1000 /decanter-centrifuge/ 301',
+    '/decanter-centrifuge/1000/ /decanter-centrifuge/ 301',
+    '/decanter-centrifuge///1000 /decanter-centrifuge/ 301',
+    '/tour/x//1000 /tour/x/ 301',
+  ]) assert.ok(rules.includes(rule), rule);
+  assert.equal(rules.some((r) => r.startsWith('/no-such-page')), false);
+  assert.equal(rules.length, 2 * 6);
+});
+
+test('generator writes a static rule block ahead of the existing redirects, home page and files skipped', () => {
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'stray-'));
+  try {
+    fs.mkdirSync(path.join(dist, 'decanter-centrifuge'));
+    fs.mkdirSync(path.join(dist, 'tour', 'x'), { recursive: true });
+    fs.mkdirSync(path.join(dist, 'images'));
+    fs.writeFileSync(path.join(dist, 'index.html'), 'home');
+    fs.writeFileSync(path.join(dist, 'decanter-centrifuge', 'index.html'), 'p');
+    fs.writeFileSync(path.join(dist, 'tour', 'x', 'index.html'), 'p');
+    fs.writeFileSync(path.join(dist, 'images', 'a.webp'), 'i');
+    fs.writeFileSync(path.join(dist, '_redirects'), '/old /new 301\n');
+    assert.deepEqual(pagePaths(dist), ['/decanter-centrifuge/', '/tour/x/']);
+    assert.equal(writeStrayRedirects(dist), 12);
+    const out = fs.readFileSync(path.join(dist, '_redirects'), 'utf8');
+    assert.ok(out.indexOf('/decanter-centrifuge/1000 ') < out.indexOf('/old /new 301'));
+    assert.ok(!out.includes('\n/1000 '));
+  } finally {
+    fs.rmSync(dist, { recursive: true, force: true });
   }
-  const nested = await go('https://dolphincentrifuge.com/tour/x//1000');
-  assert.equal(nested.response.headers.get('location'), 'https://dolphincentrifuge.com/tour/x/');
-  for (const path of ['/no-such-page/1000', '/1000', '/decanter-centrifuge/10000', '/images/a-1000.webp']) {
-    const { response, passed } = await go(`https://dolphincentrifuge.com${path}`);
-    assert.equal(passed, true, path);
-    assert.equal(response.status, 404, path);
-  }
-  const post = await go('https://dolphincentrifuge.com/decanter-centrifuge/1000', 'POST');
-  assert.equal(post.passed, true);
 });
