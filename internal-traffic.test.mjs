@@ -64,11 +64,12 @@ test('Worker persists internal marker in visitor context from pageviews, intent 
     for (const marker of ['payload', 'attribution', 'openai_ads', 'cookie', 'external']) {
       const writes = [];
       const db = { prepare(sql) { return { bind(...values) { this.values = values; return this; }, first: async () => null,
+        all: async () => ({ results: sql.includes('usage_meter') ? [{ rows_written: 12 }] : [] }),
         run: async function () { writes.push({ sql, values: this.values }); return { success: true }; } }; } };
       const body = { event_type: event, internal: marker === 'payload', attribution: { visitor_id: 'test-visitor', session_id: 'test-session',
         internal: marker === 'attribution', openai_ads: { internal: marker === 'openai_ads' } } };
       const response = await worker.fetch(new Request('https://worker.example/track/' + (event === 'pageview' ? event : 'event'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: marker === 'cookie' ? 'dc_internal=1' : '' }, body: JSON.stringify(body),
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://dolphincentrifuge.com', 'User-Agent': 'Mozilla/5.0 test-browser', Cookie: marker === 'cookie' ? 'dc_internal=1' : '' }, body: JSON.stringify(body),
       }), { DB: db }, {});
       assert.equal(response.status, event === 'pageview' ? 200 : 204);
       const saved = writes.find(write => write.sql.includes('INSERT INTO visitor_events'));

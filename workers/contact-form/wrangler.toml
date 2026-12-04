@@ -66,3 +66,11 @@ database_id  = "a5396fba-3578-4d7b-a802-8bcce711b77b"
 # MCP_SUBMIT_KEY - shared with the dolphin-mcp Worker; its request_quote submissions skip Turnstile.
 
 # TALKROUTE_WEBHOOK_SECRET - random path segment for POST /track/talkroute/<secret> (Talkroute new_call_record webhook).
+
+# Public beacons (/track/pageview, /track/event): at most 20 per minute per visitor address. This costs no D1 rows.
+# The real guard is the daily row budget in usage_meter (schema-usage-meter-v1.sql); see beacon-guard.js.
+# Optional vars: BEACON_DAILY_ROWS_WRITTEN (default 12000), BEACON_ALERT_DAILY (default 20), MCP_QUOTES_PER_DAY (default 25).
+[[ratelimits]]
+name = "BEACON_LIMIT"
+namespace_id = "1802"
+simple = { limit = 20, period = 60 }

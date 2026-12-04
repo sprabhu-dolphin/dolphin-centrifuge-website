@@ -106,10 +106,11 @@ test('visitor events omit click references, including nested URL copies, while k
       const writes = [];
       const db = { prepare(sql) { return {
         bind(...values) { this.values = values; return this; }, first: async () => null,
+        all: async () => ({ results: sql.includes('usage_meter') ? [{ rows_written: 12 }] : [] }),
         run: async function () { writes.push({ sql, values: this.values }); return { success: true }; },
       }; } };
       const response = await worker.fetch(new Request('https://worker.example/track/' + (event === 'pageview' ? 'pageview' : 'event'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://dolphincentrifuge.com', 'User-Agent': 'Mozilla/5.0 test-browser' },
         body: JSON.stringify({ event_type: event, page: { path: url }, target: url,
           attribution: serialized ? JSON.stringify(metadata) : metadata }),
       }), { DB: db }, {});

@@ -20,6 +20,10 @@ import { gradeLead, runLeadGradeBackfill } from './grading.js';
 import { savedLeadEventId, scheduleOpenAiLead } from './openai-ads.mjs';
 import { chatgptFunnelWindow, loadChatgptFunnel } from './chatgpt-funnel.mjs';
 import { talkrouteCallRaw } from './talkroute.js';
+import {
+  BEACON_ALERT_DAILY_DEFAULT, BEACON_DAILY_ROWS_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR,
+  checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveDailyRows, utcDay,
+} from './beacon-guard.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
 const SOURCE_RETRY_COUNT = 2;
@@ -798,6 +802,32 @@ async function handleScheduledLeadMonitor(controller, env) {
   } catch (err) {
     console.error('Lead monitor scheduled run error:', err.message);
     await sendLeadMonitorFailureAlert(env, err, scheduledTime);
+  }
+  await alertLeadsNotEmailed(env, scheduledTime);
+}
+
+// Leads that were saved while the email to sales failed carry "EMAIL NOT SENT" in admin_notes (markLeadEmailNotSent).
+// The created_at index keeps this to the last three days of submissions.
+async function alertLeadsNotEmailed(env, scheduledTime) {
+  if (!env.DB || !env.RESEND_API_KEY) return;
+  try {
+    const since = new Date(scheduledTime.getTime() - 3 * 86400000).toISOString();
+    const { results } = await env.DB.prepare(
+      `SELECT id, created_at FROM submissions WHERE created_at >= ? AND admin_notes LIKE 'EMAIL NOT SENT%' ORDER BY created_at DESC LIMIT 20`
+    ).bind(since).all();
+    if (!results || !results.length) return;
+    const list = results.map((row) => `#${row.id} (${row.created_at})`).join(', ');
+    const title = 'Dolphin: saved leads that sales was never emailed';
+    const text = [
+      title, '',
+      `${results.length} lead(s) from the last 3 days are in the dashboard, but the email to sales failed: ${list}`,
+      'Open each one in the dashboard and reply to the customer.', '',
+      `Dashboard: ${adminDashboardUrl(env)}`,
+    ].join('\n');
+    const html = `<div style="font-family:Arial,sans-serif;color:#1f2937;max-width:760px;line-height:1.45;"><h2 style="color:#9f1239;">${esc(title)}</h2><p>${esc(text.split('\n')[2])}</p><p>Open each one in the dashboard and reply to the customer.</p><p><a href="${esc(adminDashboardUrl(env))}">Open Dolphin dashboard</a></p></div>`;
+    await sendLeadMonitorEmail(env, title, text, html);
+  } catch (err) {
+    console.error('Not-emailed lead check failed:', err && err.message);
   }
 }
 
@@ -3216,13 +3246,23 @@ function withoutVisitorClickReference(value) {
     + (hashAt < 0 ? '' : value.slice(hashAt));
 }
 
+// Refused beacons cost no D1 rows. The page ignores the answer, so a refusal never shows a visitor anything.
+function beaconRefused(check) {
+  return new Response(JSON.stringify({ success: false, recorded: false, reason: check.reason }), {
+    status: check.status, headers: CORS_HEADERS,
+  });
+}
+
 async function handlePageview(request, env, ctx) {
+  const check = await checkBeaconRequest(request, env);
+  if (!check.ok) return beaconRefused(check);
   let body = {};
   try {
-    body = await readJsonRequest(request);
+    body = await readBeaconBody(request);
   } catch (e) {
-    return new Response(JSON.stringify({ success: false, error: 'Invalid JSON body' }), {
-      status: 400, headers: CORS_HEADERS,
+    const tooLarge = e && e.message === 'too_large';
+    return new Response(JSON.stringify({ success: false, error: tooLarge ? 'Body too large' : 'Invalid JSON body' }), {
+      status: tooLarge ? 413 : 400, headers: CORS_HEADERS,
     });
   }
 
@@ -3232,10 +3272,27 @@ async function handlePageview(request, env, ctx) {
   const page = body.page && typeof body.page === 'object' ? body.page : {};
   const visitorContext = getVisitorContext(request, body.internal === true || attribution.internal);
 
+  if (!isWellFormedVisitorId(attribution.visitorId)) {
+    return new Response(JSON.stringify({ success: true, recorded: false, reason: 'visitor_id' }), {
+      status: 200, headers: CORS_HEADERS,
+    });
+  }
+  // The profile read tells us whether this visitor is new (12 rows written) or known (about 7) before we spend budget.
+  const existing = await getVisitorProfile(env, attribution.visitorId);
+  const allowed = await reserveDailyRows(
+    env, 'beacon', existing ? ROWS_KNOWN_VISITOR : ROWS_NEW_VISITOR,
+    dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT),
+  );
+  if (!allowed) {
+    return new Response(JSON.stringify({ success: true, recorded: false, reason: 'daily_budget' }), {
+      status: 200, headers: CORS_HEADERS,
+    });
+  }
+
   if (ctx && typeof ctx.waitUntil === 'function') {
-    ctx.waitUntil(recordVisitorPageview(env, attribution, visitorContext, page));
+    ctx.waitUntil(recordVisitorPageview(env, attribution, visitorContext, page, existing));
   } else {
-    await recordVisitorPageview(env, attribution, visitorContext, page);
+    await recordVisitorPageview(env, attribution, visitorContext, page, existing);
   }
 
   return new Response(JSON.stringify({ success: true }), {
@@ -3247,12 +3304,15 @@ async function handlePageview(request, env, ctx) {
 const VISITOR_INTENT_EVENT_TYPES = new Set(['phone_click', 'email_click', 'form_start', 'form_error']);
 
 async function handleVisitorEvent(request, env, ctx) {
+  const check = await checkBeaconRequest(request, env);
+  if (!check.ok) return beaconRefused(check);
   let body = {};
   try {
-    body = await readJsonRequest(request);
+    body = await readBeaconBody(request);
   } catch (e) {
-    return new Response(JSON.stringify({ success: false, error: 'Invalid JSON body' }), {
-      status: 400, headers: CORS_HEADERS,
+    const tooLarge = e && e.message === 'too_large';
+    return new Response(JSON.stringify({ success: false, error: tooLarge ? 'Body too large' : 'Invalid JSON body' }), {
+      status: tooLarge ? 413 : 400, headers: CORS_HEADERS,
     });
   }
 
@@ -3271,9 +3331,14 @@ async function handleVisitorEvent(request, env, ctx) {
   const linkText = cleanText(body.link_text, 220);
   const visitorContext = getVisitorContext(request, body.internal === true || attribution.internal);
 
-  if (!attribution.visitorId || !attribution.sessionId) {
+  if (!isWellFormedVisitorId(attribution.visitorId) || !attribution.sessionId) {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
+  const allowed = await reserveDailyRows(
+    env, 'beacon', ROWS_NEW_VISITOR,
+    dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT),
+  );
+  if (!allowed) return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(recordVisitorIntentEvent(env, eventType, target, linkText, attribution, visitorContext, page));
@@ -3390,13 +3455,13 @@ async function recordVisitorIntentEvent(env, eventType, target, linkText, attrib
   }
 }
 
-async function recordVisitorPageview(env, attribution, visitor, page) {
+async function recordVisitorPageview(env, attribution, visitor, page, knownProfile) {
   if (!env.DB || !attribution.visitorId) return;
 
   const now = new Date().toISOString();
   const pagePath = cleanText((page && page.path) || attribution.currentPage || attribution.landingPage, 700);
   const pageTitle = cleanText((page && page.title) || '', 200);
-  const existing = await getVisitorProfile(env, attribution.visitorId);
+  const existing = knownProfile === undefined ? await getVisitorProfile(env, attribution.visitorId) : knownProfile;
   const previousSessionId = existing && existing.last_session_id ? existing.last_session_id : '';
   const isNewSession = Boolean(previousSessionId && previousSessionId !== attribution.sessionId);
 
@@ -3494,7 +3559,9 @@ async function recordVisitorPageview(env, attribution, visitor, page) {
       1
     ).run();
 
-    if (existing && Number(existing.alert_enabled) && isNewSession && existing.last_alerted_session_id !== attribution.sessionId) {
+    // A flood that varies session_id must not turn into an email per request: at most a few alert emails a day.
+    if (existing && Number(existing.alert_enabled) && isNewSession && existing.last_alerted_session_id !== attribution.sessionId
+        && await reserveDailyRows(env, 'beacon-alert', 1, dailyBudget(env, 'BEACON_ALERT_DAILY', BEACON_ALERT_DAILY_DEFAULT))) {
       await sendVisitorReturnAlert(env, existing, attribution, visitor, pagePath, pageTitle);
       await env.DB.prepare(`
         UPDATE visitor_profiles
@@ -4197,6 +4264,8 @@ async function handlePartsSubmit(request, env, ctx) {
     `;
 
     let openaiEventId = null;
+    let stored = false;
+    let storedId = null;
     // Save to D1 before email so an email outage cannot lose the lead.
     if (env.DB) {
       try {
@@ -4227,6 +4296,8 @@ async function handlePartsSubmit(request, env, ctx) {
           partsJson: safeJson(cleanParts, 10000),
           partsCount: cleanParts.length,
         });
+        stored = Boolean(insertResult && insertResult.success !== false);
+        storedId = insertResult?.meta?.last_row_id ?? null;
         scheduleLeadAutoGrade(ctx, env, insertResult);
         openaiEventId = savedLeadEventId(insertResult);
         scheduleOpenAiLead(ctx, { env, request, attribution: body.attribution || body.dolphin_attribution, eventId: openaiEventId, email });
@@ -4245,19 +4316,22 @@ async function handlePartsSubmit(request, env, ctx) {
         from: 'Dolphin Centrifuge <noreply@dolphincentrifuge.com>',
         to: ['sales@dolphincentrifuge.com'],
         reply_to: email,
-        subject: subject,
+        subject: stored ? subject : subject + ' | NOT SAVED TO DASHBOARD',
         html: html,
       }),
     });
 
+    // The visitor is told "received" only when the lead reached sales (email) or was stored (dashboard).
+    // If only one of the two worked, say so where the owner will see it.
     if (!resendResponse.ok) {
       console.error('Resend API error (parts):', { status: resendResponse.status });
-      if (!openaiEventId) {
+      if (!stored) {
         return new Response(
           JSON.stringify({ success: false, error: 'Email send failed - please call (248) 522-2573' }),
           { status: 500, headers: CORS_HEADERS }
         );
       }
+      await markLeadEmailNotSent(env, storedId, resendResponse.status);
     }
 
     return new Response(
@@ -4274,6 +4348,35 @@ async function handlePartsSubmit(request, env, ctx) {
 }
 
 // ── FORM: Handle a contact form submission ───────────────────
+// Daily cap on quotes that arrive through the MCP key. Counts today's stored MCP quotes (index idx_attribution_source holds
+// only a handful of 'mcp' rows). 'unknown' (D1 cannot answer) fails closed: without a count the cap cannot be kept.
+const MCP_QUOTES_PER_DAY_DEFAULT = 25;
+async function mcpDailyQuoteState(env) {
+  if (!env.DB) return 'unknown';
+  try {
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM submissions WHERE attribution_source = 'mcp' AND created_at >= ?`
+    ).bind(utcDay()).first();
+    return Number(row?.n || 0) >= dailyBudget(env, 'MCP_QUOTES_PER_DAY', MCP_QUOTES_PER_DAY_DEFAULT) ? 'full' : 'ok';
+  } catch (err) {
+    console.error('MCP quote cap unavailable:', err && err.message);
+    return 'unknown';
+  }
+}
+
+// A lead that was saved but whose email to sales failed: say so on the saved row (the dashboard shows it) so the daily
+// lead monitor can tell the owner. One row written, only on failure.
+async function markLeadEmailNotSent(env, submissionId, status) {
+  if (!env.DB || !submissionId) return;
+  try {
+    await env.DB.prepare(
+      `UPDATE submissions SET admin_notes = ? WHERE id = ?`
+    ).bind(`EMAIL NOT SENT to sales (HTTP ${Number(status) || 0}) at ${new Date().toISOString()}. Reply to this lead from the dashboard.`, submissionId).run();
+  } catch (err) {
+    console.error('Could not mark lead as not emailed:', err && err.message);
+  }
+}
+
 // True when the request carries the dolphin-mcp shared secret (constant-time compare).
 async function isMcpSubmission(request, env) {
   const given = request.headers.get('X-Dolphin-MCP-Key');
@@ -4326,6 +4429,16 @@ async function handleFormSubmit(request, env, ctx) {
         JSON.stringify({ success: false, error: 'Please complete the security verification and try again. If it cannot load, call (248) 522-2573.' }),
         { status: 400, headers: CORS_HEADERS }
       );
+    }
+    // MCP quotes skip Turnstile (an agent cannot solve it), so they have a hard daily cap instead.
+    if (viaMcp) {
+      const mcpState = await mcpDailyQuoteState(env);
+      if (mcpState !== 'ok') {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Quote requests through AI agents are at their daily limit. Please email sales@dolphincentrifuge.com or call (248) 522-2573.' }),
+          { status: mcpState === 'full' ? 429 : 503, headers: CORS_HEADERS }
+        );
+      }
     }
 
     // Extract fields
@@ -4495,6 +4608,7 @@ async function handleFormSubmit(request, env, ctx) {
 </html>`;
 
     let openaiEventId = null;
+    let stored = false;
     // Save to D1 before email so an email outage cannot lose the lead.
     if (env.DB) {
       try {
@@ -4520,6 +4634,7 @@ async function handleFormSubmit(request, env, ctx) {
           partsJson: '',
           partsCount: 0,
         });
+        stored = Boolean(insertResult && insertResult.success !== false);
         scheduleLeadAutoGrade(ctx, env, insertResult);
         openaiEventId = savedLeadEventId(insertResult);
         submissionId = insertResult?.meta?.last_row_id ?? null;
@@ -4540,14 +4655,17 @@ async function handleFormSubmit(request, env, ctx) {
         from:     `${firstName} ${lastName} <noreply@dolphincentrifuge.com>`,
         to:       ['sales@dolphincentrifuge.com'],
         reply_to: email,
-        subject:  `Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}`,
+        subject:  `Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
         html:     emailHtml,
       }),
     });
 
+    // The visitor is told "received" only when the lead reached sales (email) or was stored (dashboard).
+    // If only one of the two worked, say so where the owner will see it.
     if (!resendResponse.ok) {
       console.error('Resend API error:', { status: resendResponse.status });
-      if (!openaiEventId) throw new Error('Email delivery failed. Please call us at (248) 522-2573.');
+      if (!stored) throw new Error('Email delivery failed. Please call us at (248) 522-2573.');
+      await markLeadEmailNotSent(env, submissionId, resendResponse.status);
     }
 
     // ── Send reconnect alert email if applicable ─────────────
