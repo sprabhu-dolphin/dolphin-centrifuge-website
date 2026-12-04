@@ -72,3 +72,12 @@ test('an unreachable Central answers 503 with noindex and no-store on both addre
   assert.equal(r.status,503);assert.equal(r.headers.get('x-robots-tag'),'noindex, nofollow');assert.equal(r.headers.get('cache-control'),'no-store');
  }
 });
+test('the Function\'s own 401 carries the library CORS headers for the catalog origins only, matching the Worker list',async()=>{
+ const {LIBRARY_ORIGINS}=await import('../workers/central/index.mjs');
+ for(const origin of LIBRARY_ORIGINS){
+  const r=await api({request:site('/central/api/session',{headers:{origin}}),env:{}});
+  assert.equal(r.status,401);assert.equal(r.headers.get('access-control-allow-origin'),origin);assert.match(r.headers.get('access-control-allow-headers'),/authorization/);
+ }
+ const other=await api({request:site('/central/api/session',{headers:{origin:'https://unrelated.example'}}),env:{}});
+ assert.equal(other.status,401);assert.equal(other.headers.get('access-control-allow-origin'),null);
+});
