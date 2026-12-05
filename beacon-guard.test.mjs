@@ -94,6 +94,7 @@ function recordingDb({ meterAllows = true, mcpCount = 0, failInsert = false } = 
   const meter = new Map();
   const rowsFor = (sql, values = []) => {
     if (sql.includes("attribution_source = 'mcp'")) return [{ n: mcpCount }];
+    if (/^s*SELECT rows_written FROM usage_meter/i.test(sql)) return meter.has(values[1]) ? [{ rows_written: meter.get(values[1]) }] : [];
     if (!sql.includes('INSERT INTO usage_meter')) return [];
     if (sql.includes('DO NOTHING')) {
       const key = `${sql.includes("'beacon-budget-alert'") ? 'beacon-budget-alert' : values[1]}`;
@@ -121,6 +122,7 @@ function recordingDb({ meterAllows = true, mcpCount = 0, failInsert = false } = 
         first: async function () { return rowsFor(sql, this.values)[0] ?? null; },
         run: async function () {
           writes.push({ sql, values: this.values });
+          if (/^s*UPDATE usage_meter SET rows_written = rows_written - ?/i.test(sql)) meter.set('beacon', (meter.get('beacon') || 0) - this.values[0]);
           if (failInsert && sql.includes('INSERT INTO submissions')) throw new Error('db_failed');
           return { success: true, meta: { last_row_id: 77 } };
         },
@@ -293,6 +295,63 @@ test('exhausted shared budget marks the alert exactly once a day, even across is
   resetBeaconAlertCache(); // a fresh isolate: the D1 marker still says "already sent"
   assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.9'), 12)).firstToday, false);
   assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind = 'beacon-budget-alert'`).get().n, 1);
+});
+
+test('shared budget spent: beacons from 1,000 new addresses write no meter rows', async () => {
+  resetBeaconAlertCache();
+  const db = meterDb();
+  const writes = [];
+  const inner = sqliteD1(db);
+  const env = {
+    BEACON_DAILY_ROWS_WRITTEN: '12',
+    DB: {
+      prepare(sql) {
+        const stmt = inner.prepare(sql);
+        const bind = stmt.bind.bind(stmt);
+        stmt.bind = (...values) => { if (/^\s*(INSERT|UPDATE)/i.test(sql)) writes.push(values); return bind(...values); };
+        return stmt;
+      },
+    },
+  };
+  assert.equal((await reserveBeaconRows(env, fromAddress('10.0.0.1'), 12)).ok, true);
+  writes.length = 0;
+  for (let i = 0; i < 1000; i++) {
+    const result = await reserveBeaconRows(env, fromAddress(`192.0.2.${i % 250}.${i}`), 12);
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'daily_budget');
+  }
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind LIKE 'beacon:%'`).get().n, 1);
+  const kinds = db.prepare(`SELECT kind FROM usage_meter WHERE kind NOT LIKE 'beacon:%' ORDER BY kind`).all().map((r) => r.kind);
+  assert.ok(kinds.every((k) => k === 'beacon' || k === 'beacon-budget-alert') && kinds.includes('beacon'));
+  assert.equal(writes.filter((values) => values.some((v) => /^beacon:[0-9a-f]{12}$/.test(String(v)))).length, 0);
+});
+
+test('address share lost to a concurrent beacon gives the shared rows back', async () => {
+  resetBeaconAlertCache();
+  const db = meterDb();
+  const request = fromAddress('203.0.113.9');
+  const kind = await beaconAddressKind(request);
+  const inner = sqliteD1(db);
+  const env = {
+    DB: {
+      prepare(sql) {
+        // Step 1 sees room (0 used) although the address row is already full when step 3 runs.
+        if (/^\s*SELECT rows_written/i.test(sql)) {
+          const stmt = inner.prepare(sql);
+          const bind = stmt.bind.bind(stmt);
+          stmt.bind = (...values) => { bind(...values); stmt.first = async () => ({ rows_written: 0 }); return stmt; };
+          return stmt;
+        }
+        return inner.prepare(sql);
+      },
+    },
+  };
+  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, ?, ?, 1)`).run(utcDay(), kind, 1000);
+  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, 'beacon', ?, 1)`).run(utcDay(), 100);
+  const result = await reserveBeaconRows(env, request, 12);
+  assert.deepEqual(result, { ok: false, reason: 'address_budget' });
+  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 100);
+  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = ?`).get(utcDay(), kind).rows_written, 1000);
 });
 
 async function beaconsWithMail(db, count, env = {}) {

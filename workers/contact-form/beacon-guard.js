@@ -6,8 +6,9 @@
 //   1. size cap, origin check and bot check (no D1 work for refused requests),
 //   2. a per-address rate limit (Cloudflare rate limit binding, costs no D1 rows),
 //   3. a hard daily budget of rows written, kept in D1 table usage_meter. One atomic statement checks and adds, so a
-//      refused beacon writes nothing and an allowed one costs a single extra row. Before it, a per-address share
-//      (BEACON_ADDRESS_ROWS_DEFAULT) so one address cannot empty the shared budget: one more upsert per beacon at most.
+//      refused beacon writes nothing and an allowed one costs a single extra row. Also a per-address share
+//      (BEACON_ADDRESS_ROWS_DEFAULT) so one address cannot empty the shared budget. Order: read the address row (no write)
+//      -> reserve the shared budget -> reserve the address share; a beacon refused by either budget writes nothing.
 // Forms and calls are never counted against the budget and never refused because of it.
 
 export const BEACON_DAILY_ROWS_DEFAULT = 9000;
@@ -104,21 +105,36 @@ export async function beaconAddressKind(request) {
 let alertMarkedDay = '';
 
 /**
- * Takes the beacon's rows from the caller's share first, then from the shared daily budget. Returns
+ * Order: (1) READ the caller's share row (no write), refuse with 'address_budget' if this beacon would pass it;
+ * (2) reserve the shared daily budget (atomic), refuse with 'daily_budget' if spent; (3) reserve the caller's share (atomic),
+ * and if a concurrent beacon from the same address used it up meanwhile, give the shared rows back and refuse 'address_budget'.
+ * A beacon refused by either budget writes nothing (apart from the once-a-day alert marker). Returns
  *   { ok: true } | { ok: false, reason: 'address_budget' } | { ok: false, reason: 'daily_budget', firstToday: boolean }.
- * D1 cost per beacon: before, one upsert on the shared 'beacon' row. Now at most ONE more: the per-address upsert (1 row written
- * when allowed, 0 when refused; a refused address never touches the shared row). `firstToday` is true for exactly one call per
- * UTC day (insert-or-ignore marker 'beacon-budget-alert', 1 row written once a day), so the caller sends one alert email.
+ * `firstToday` is true for exactly one call per UTC day (insert-or-ignore marker 'beacon-budget-alert', 1 row written once a
+ * day), so the caller sends one alert email.
  */
 export async function reserveBeaconRows(env, request, rows, now = Date.now()) {
   const addressBudget = dailyBudget(env, 'BEACON_ADDRESS_ROWS_WRITTEN', BEACON_ADDRESS_ROWS_DEFAULT);
-  if (!(await reserveDailyRows(env, await beaconAddressKind(request), rows, addressBudget, now))) {
+  const sharedBudget = dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT);
+  const addressKind = await beaconAddressKind(request);
+  const day = utcDay(now);
+  if (!env.DB) return { ok: false, reason: 'address_budget' };
+  try {
+    const row = await env.DB.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = ?`).bind(day, addressKind).first();
+    const used = row ? Number(row.rows_written) || 0 : 0;
+    if (used + rows > addressBudget) return { ok: false, reason: 'address_budget' };
+  } catch (err) {
+    console.error('Beacon meter unavailable:', err && err.message);
     return { ok: false, reason: 'address_budget' };
   }
-  if (await reserveDailyRows(env, 'beacon', rows, dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT), now)) {
-    return { ok: true };
+  if (!(await reserveDailyRows(env, 'beacon', rows, sharedBudget, now))) {
+    return { ok: false, reason: 'daily_budget', firstToday: await markBudgetAlert(env, now) };
   }
-  return { ok: false, reason: 'daily_budget', firstToday: await markBudgetAlert(env, now) };
+  if (await reserveDailyRows(env, addressKind, rows, addressBudget, now)) return { ok: true };
+  try {
+    await env.DB.prepare(`UPDATE usage_meter SET rows_written = rows_written - ? WHERE day = ? AND kind = 'beacon'`).bind(rows, day).run();
+  } catch { /* best effort: the shared budget stays slightly high, which is the safe side */ }
+  return { ok: false, reason: 'address_budget' };
 }
 
 // Atomic insert-or-ignore marker, set BEFORE the email goes out so two concurrent beacons cannot both send. False on D1 errors.
