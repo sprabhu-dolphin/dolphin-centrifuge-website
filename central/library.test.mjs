@@ -35,7 +35,7 @@ test('library origin: CORS preflight, bearer login, only question routes',async(
  const origin=LIBRARY_ORIGINS[0];const rows=new Map();
  const env={AGENT_TOKEN:'a'.repeat(32),SESSION_KEY:'k'.repeat(32),STAFF_PASSWORD_HASH:'5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8',
   CENTRAL_QUEUE:{idFromName:()=>'id',get:()=>({fetch:async req=>{const route=new URL(req.url).pathname.slice(1);rows.set(route,await req.json());return Response.json(route==='ask'?{id:'job1'}:{ok:true},{status:route==='ask'?202:200});}})}};
- const call=(path,init={})=>worker.fetch(new Request('https://w.example'+path,{...init,headers:{origin,...(init.headers||{})}}),env);
+ const call=(path,init={})=>worker.fetch(new Request('https://w.example'+path,{...init,headers:{'x-dolphin-via':'site-helpers',origin,...(init.headers||{})}}),env);
  const pre=await call('/central/api/ask',{method:'OPTIONS'});assert.equal(pre.status,204);assert.equal(pre.headers.get('access-control-allow-origin'),origin);
  const login=await call('/central/api/login',{method:'POST',body:JSON.stringify({password:'password'})});assert.equal(login.status,200);assert.equal(login.headers.get('set-cookie'),null);
  const {token}=await login.json();assert.ok(token);assert.equal(login.headers.get('access-control-allow-origin'),origin);
@@ -44,7 +44,7 @@ test('library origin: CORS preflight, bearer login, only question routes',async(
  assert.equal((await call('/central/api/session',{headers:auth})).status,200);
  assert.equal((await call('/central/api/inquiries',{headers:auth})).status,404);
  const ask=await call('/central/api/ask',{method:'POST',headers:auth,body:JSON.stringify({question:'MOPX noise',mode:'library'})});assert.equal(ask.status,202);assert.equal(rows.get('ask').mode,'library');
- const other=await worker.fetch(new Request('https://w.example/central/api/login',{method:'POST',headers:{origin:'http://evil.example'},body:'{}'}),env);assert.equal(other.status,403);assert.equal(other.headers.get('access-control-allow-origin'),null);
+ const other=await worker.fetch(new Request('https://w.example/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin:'http://evil.example'},body:'{}'}),env);assert.equal(other.status,403);assert.equal(other.headers.get('access-control-allow-origin'),null);
 });
 
 test('library mode repairs an odd model answer instead of failing it (missing field, extra key, unknown coverage)',async()=>{

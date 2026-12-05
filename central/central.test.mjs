@@ -20,7 +20,7 @@ class MemoryStorage{
 }
 // The Worker and its Durable Object share one environment, as in Cloudflare (inquiries are read inside the object).
 async function setup(){const storage=new MemoryStorage(),env={AGENT_TOKEN:'test-only-agent',SESSION_KEY:'test-only-session',STAFF_PASSWORD_HASH:await sha('test-only-password')},queue=new CentralQueue({storage},env);env.CENTRAL_QUEUE={idFromName:()=>'',get:()=>queue};return {storage,queue,env};}
-async function request(env,url,{method='GET',data,token,agent=false,origin='https://dolphincentrifuge.com'}={}){const headers={};if(token)headers.cookie='central_session='+token;if(agent)headers.authorization='Bearer '+env.AGENT_TOKEN;if(method==='POST'){headers.origin=origin;headers['content-type']='application/json';}return worker.fetch(new Request('https://example.test'+url,{method,headers,body:data?JSON.stringify(data):method==='POST'?'{}':undefined}),env);}
+async function request(env,url,{method='GET',data,token,agent=false,origin='https://dolphincentrifuge.com'}={}){const headers={'x-dolphin-via':'site-helpers'};if(token)headers.cookie='central_session='+token;if(agent)headers.authorization='Bearer '+env.AGENT_TOKEN;if(method==='POST'){headers.origin=origin;headers['content-type']='application/json';}return worker.fetch(new Request('https://example.test'+url,{method,headers,body:data?JSON.stringify(data):method==='POST'?'{}':undefined}),env);}
 
 test('signed sessions reject changes, wrong keys and expiration',async()=>{const t=await makeSession('fixture-key','person',1000);assert.equal((await readSession(t,'fixture-key',2000)).sid,'person');assert.equal(await readSession(t+'x','fixture-key',2000),null);assert.equal(await readSession(t,'wrong-key',2000),null);assert.equal(await readSession(t,'fixture-key',13*3600000),null);});
 test('staff APIs and engine routes require their own credential',async()=>{const {env}=await setup();assert.equal((await request(env,'/central/api/health')).status,401);assert.equal((await request(env,'/central/api/health',{token:'invented'})).status,401);assert.equal((await request(env,'/agent/claim',{method:'POST'})).status,401);});
@@ -85,7 +85,7 @@ test('inquiries require staff auth, exclude deleted records, paginate and expose
 // Round 3 (2026-12-04): a wrong login writes nothing; health writes nothing.
 test('wrong passwords are counted in memory only: no storage write, no alarm, and 20 failures lock that address for ten minutes',async()=>{
  const {storage,env}=await setup();
- const login=(password,ip='203.0.113.9')=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json','cf-connecting-ip':ip},body:JSON.stringify({password})}),env);
+ const login=(password,ip='203.0.113.9')=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin:'https://dolphincentrifuge.com','content-type':'application/json','cf-connecting-ip':ip},body:JSON.stringify({password})}),env);
  for(let i=0;i<20;i++)assert.equal((await login('wrong-'+i)).status,401);
  assert.equal(storage.map.size,0,'a failed login wrote to storage');assert.equal(storage.alarm,null,'a failed login armed an alarm');
  assert.equal((await login('wrong-again')).status,429);
@@ -101,13 +101,13 @@ test('a signed-in health check writes nothing and arms no alarm',async()=>{
 // Round 4 (C2): the login counter is per caller (x-central-client, set by the Pages Function), and its memory is capped.
 test('20 wrong passwords from address A lock only A; the right password from address B signs in',async()=>{
  const {env,queue}=await setup();
- const login=(password,client)=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json','x-central-client':client},body:JSON.stringify({password})}),env);
+ const login=(password,client)=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin:'https://dolphincentrifuge.com','content-type':'application/json','x-central-client':client},body:JSON.stringify({password})}),env);
  for(let i=0;i<20;i++)assert.equal((await login('wrong-'+i,'192.0.2.1')).status,401);
  assert.equal((await login('test-only-password','192.0.2.2')).status,200,'address B signs in');
  assert.equal((await login('test-only-password','192.0.2.1')).status,429,'address A is refused');
- // No address at all: each request gets its own random key, never one shared lock.
- const bare=password=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json'},body:JSON.stringify({password})}),env);
- for(let i=0;i<25;i++)await bare('wrong');assert.equal((await bare('test-only-password')).status,200);
+ // No address at all: one fixed shared key ('unknown'), never a fresh random key per request, so a missing key cannot dodge the lock.
+ const bare=password=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin:'https://dolphincentrifuge.com','content-type':'application/json'},body:JSON.stringify({password})}),env);
+ for(let i=0;i<20;i++)assert.equal((await bare('wrong')).status,401);assert.equal((await bare('test-only-password')).status,429,'the shared key is locked after 20 wrong passwords');
  for(let i=0;i<6000;i++)await queue.fetch(new Request('https://internal/login-attempt',{method:'POST',body:JSON.stringify({key:'k'+i,ok:false})}));
  assert.equal(queue.failures.size,5000,'the failure memory is capped at 5,000 addresses');assert.equal(queue.failures.has('k0'),false,'the oldest went first');
 });

@@ -17,6 +17,8 @@ export async function onRequest(context) {
   if (!binding || typeof binding.fetch !== 'function') return unavailable();
   const url = new URL(request.url);
   const headers = new Headers();
+  // The MCP Worker answers 404 to any call without this header; old Pages Functions never send it.
+  headers.set('x-dolphin-via', 'site-helpers');
   for (const name of PASS) {
     const v = request.headers.get(name);
     if (v) headers.set(name, v);

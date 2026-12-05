@@ -10,7 +10,7 @@ export async function onRequest(context){
  if(!/^Bearer [A-Za-z0-9_.~+\/=-]{16,400}$/.test(context.request.headers.get('authorization')||''))return Response.json({error:'Unauthorized'},{status:401,headers:{...PRIVATE,'x-central-route':'function'}});
  const central=context.env&&context.env.CENTRAL&&typeof context.env.CENTRAL.fetch==='function'?context.env.CENTRAL:null;
  if(!central)return Response.json({error:'Central is temporarily unavailable. Please try again.'},{status:503,headers:{...PRIVATE,'x-central-route':'none'}});
- const headers=new Headers();
+ const headers=new Headers();headers.set('x-dolphin-via','site-helpers');
  for(const name of ['content-type','authorization']){const v=context.request.headers.get(name);if(v)headers.set(name,v);}
  const request=new Request('https://dolphin-central.internal/agent/'+op+url.search,{method:context.request.method,headers,body:['GET','HEAD'].includes(context.request.method)?undefined:await context.request.arrayBuffer(),redirect:'manual'});
  let response;

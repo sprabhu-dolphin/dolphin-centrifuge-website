@@ -5,7 +5,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const endpoint = process.argv[2] || 'http://127.0.0.1:8787/mcp';
 const client = new Client({ name: 'dolphin-mcp-smoke', version: '1.0.0' });
-await client.connect(new StreamableHTTPClientTransport(new URL(endpoint)));
+// The Worker answers 404 unless x-dolphin-via is set; the zone route (dolphin-site-helpers) sets it on the real domain,
+// so this header is only needed when talking straight to a local wrangler dev instance.
+await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { 'x-dolphin-via': 'site-helpers' } } }));
 const info = client.getServerVersion();
 console.log('server:', info.name, info.version);
 console.log('instructions:', client.getInstructions());

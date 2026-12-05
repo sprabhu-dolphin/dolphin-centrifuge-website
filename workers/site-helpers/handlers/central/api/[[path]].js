@@ -41,6 +41,7 @@ export async function onRequest(context){
  for(const name of ['content-type','cookie','origin','authorization','access-control-request-method','access-control-request-headers']){const v=context.request.headers.get(name);if(v)headers.set(name,v);}
  // The Worker counts wrong passwords per caller by this header: always the caller's own address, never a value the caller sent.
  headers.set('x-central-client',clientKey(context.request.headers.get('cf-connecting-ip')));
+ headers.set('x-dolphin-via','site-helpers');
  const request=new Request('https://dolphin-central.internal'+path,{method,headers,body:['GET','HEAD','OPTIONS'].includes(method)?undefined:await context.request.arrayBuffer(),redirect:'manual'});
  let response;
  try{response=await central.fetch(request);}catch{response=Response.json({error:'Central is temporarily unavailable. Please try again.'},{status:503});}

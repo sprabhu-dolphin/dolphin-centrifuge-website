@@ -138,6 +138,27 @@ test('only dolphincentrifuge.com and www reach the Worker; other hosts get 404 f
 test('the Worker no longer accepts the old pages.dev origins',async()=>{
  const {default:worker,sha}=await import('../workers/central/index.mjs');
  const env={AGENT_TOKEN:'a',SESSION_KEY:'b',STAFF_PASSWORD_HASH:await sha('p'),CENTRAL_QUEUE:{idFromName:()=>'',get:()=>({fetch:async()=>Response.json({ok:true})})}};
- for(const origin of ['https://dolphin-centrifuge-website.pages.dev','https://codex-central-staff.dolphin-centrifuge-website.pages.dev'])assert.equal((await worker.fetch(new Request('https://x/central/api/login',{method:'POST',headers:{origin},body:'{"password":"p"}'}),env)).status,403,origin);
- assert.equal((await worker.fetch(new Request('https://x/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com'},body:'{"password":"p"}'}),env)).status,200);
+ for(const origin of ['https://dolphin-centrifuge-website.pages.dev','https://codex-central-staff.dolphin-centrifuge-website.pages.dev'])assert.equal((await worker.fetch(new Request('https://x/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin},body:'{"password":"p"}'}),env)).status,403,origin);
+ assert.equal((await worker.fetch(new Request('https://x/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin:'https://dolphincentrifuge.com'},body:'{"password":"p"}'}),env)).status,200);
+});
+
+// Round 5 follow-up (2026-12-05): the Worker answers only calls that dolphin-site-helpers sent.
+test('the handlers set x-dolphin-via themselves; a caller cannot send it',async()=>{
+ const seen=[];
+ await api({request:site('/central/api/health',{headers:{cookie:'central_session='+TOKEN,'x-dolphin-via':'site-helpers'}}),env:{CENTRAL:binding(seen)}});
+ await agent({request:site('/central/agent/ping',{headers:{authorization:'Bearer '+'a'.repeat(24)}}),env:{CENTRAL:binding(seen)}});
+ assert.equal(seen.length,2);for(const r of seen)assert.equal(r.headers.get('x-dolphin-via'),'site-helpers');
+});
+test('the Central Worker answers 404 to any call without x-dolphin-via (what an old pages.dev deployment sends), before any password check',async()=>{
+ const {default:worker,sha}=await import('../workers/central/index.mjs');
+ let touched=0;
+ const env={AGENT_TOKEN:'a'.repeat(24),SESSION_KEY:'b',STAFF_PASSWORD_HASH:await sha('p'),CENTRAL_QUEUE:{idFromName:()=>'',get:()=>({fetch:async()=>{touched++;return Response.json({ok:true});}})}};
+ const calls=[['/central/api/login','POST','{"password":"p"}'],['/central/api/session','GET'],['/central/api/ask','POST','{}'],['/agent/claim','POST','{}']];
+ for(const [path,method,body] of calls){
+  const r=await worker.fetch(new Request('https://dolphin-central.internal'+path,{method,headers:{origin:'https://dolphincentrifuge.com',authorization:'Bearer '+'a'.repeat(24),'x-central-client':'192.0.2.9'},body}),env);
+  assert.equal(r.status,404,path);
+ }
+ assert.equal(touched,0,'the queue was never reached');
+ const ok=await worker.fetch(new Request('https://dolphin-central.internal/central/api/login',{method:'POST',headers:{'x-dolphin-via':'site-helpers',origin:'https://dolphincentrifuge.com'},body:'{"password":"p"}'}),env);
+ assert.equal(ok.status,200);
 });

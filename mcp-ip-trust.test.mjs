@@ -64,3 +64,14 @@ test('worker hash: 16 hex characters, stable, and unknown stays unknown', async 
   assert.notEqual(await clientHash('203.0.113.8'), h);
   assert.equal(await clientHash('unknown'), 'unknown');
 });
+
+test('proxy: sets x-dolphin-via itself; the MCP Worker answers 404 without it and answers normally with it', async () => {
+  const { seen, MCP } = bindingSpy();
+  await onRequest({ request: new Request('https://dolphincentrifuge.com/mcp', { headers: { 'x-dolphin-via': 'forged' } }), env: { MCP } });
+  assert.equal(seen[0].headers.get('x-dolphin-via'), 'site-helpers');
+  const { default: worker } = await import('./workers/dolphin-mcp/src/index.js');
+  const bare = await worker.fetch(new Request('https://dolphin-mcp/mcp', { headers: { accept: 'application/json' } }), {});
+  assert.equal(bare.status, 404);
+  const via = await worker.fetch(new Request('https://dolphin-mcp/mcp', { headers: { accept: 'application/json', 'x-dolphin-via': 'site-helpers' } }), {});
+  assert.equal(via.status, 200);
+});

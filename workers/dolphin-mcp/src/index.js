@@ -240,6 +240,12 @@ const note = (status = 200) => new Response(JSON.stringify({
 
 export default {
   async fetch(request, env) {
+    // Only dolphin-site-helpers (real domain) sets x-dolphin-via; calls passed on by old Pages deployments do not carry it.
+    if (request.headers.get('x-dolphin-via') !== 'site-helpers') {
+      return new Response(JSON.stringify({ error: 'Not found', endpoint: ENDPOINT }), {
+        status: 404, headers: { ...BASE_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
     if (path !== '/mcp' && path !== '/') {

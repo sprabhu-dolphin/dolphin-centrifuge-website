@@ -31,6 +31,9 @@ function allowedOrigin(request){const origin=request.headers.get('origin');retur
 
 export default {
  async fetch(request,env){
+  // Only dolphin-site-helpers (real domain, host-checked there) sets this header; the old Pages Functions copy an allow-list
+  // of caller headers and never send it, so a call passed on by an old deployment answers 404 before any password check.
+  if(request.headers.get('x-dolphin-via')!=='site-helpers')return json({error:'Not found'},404);
   const library=libraryOrigin(request);
   if(!library)return handle(request,env,null);
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers:corsHeaders(library)});
@@ -60,9 +63,9 @@ async function handle(request,env,library){
    if(request.method==='POST'&&!allowedOrigin(request)&&!library)return json({error:'Please use the Central page to make this request.'},403);
    if(op==='login'&&request.method==='POST'){
     const data=await body(request,1000);
-    // Counted per caller (round 4): the Pages Function sets x-central-client from the caller's address; without either
-    // header the key is random, so a missing address is never one lock shared by every caller.
-    const ipHash=await sha(request.headers.get('x-central-client')||request.headers.get('cf-connecting-ip')||crypto.randomUUID());
+    // Counted per caller: dolphin-site-helpers sets x-central-client from the caller's address. With no address at all the
+    // key is one fixed shared value ('unknown'), never a fresh random one, so a missing key cannot dodge the lock.
+    const ipHash=await sha(request.headers.get('x-central-client')||request.headers.get('cf-connecting-ip')||'unknown');
     // The password is checked before anything else; failures are counted in the queue object's memory, never stored.
     const ok=typeof data.password==='string'&&equal(await sha(data.password),env.STAFF_PASSWORD_HASH);
     const rate=await rpc('login-attempt',{key:ipHash,ok});if(rate.status!==200)return rate;
