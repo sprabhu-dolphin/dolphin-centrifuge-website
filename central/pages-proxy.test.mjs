@@ -90,6 +90,25 @@ test('the Function always sets x-central-client from the caller address, overwri
  await api({request:site('/central/api/login',{method:'POST',headers:{'x-central-client':'forged'},body:'{}'}),env:{CENTRAL:binding(seen)}});
  assert.equal(seen[0].headers.get('x-central-client'),'203.0.113.9');assert.notEqual(seen[1].headers.get('x-central-client'),'forged');
 });
+// Round 4 follow-up (2026-12-05): an IPv6 caller is counted by its /64, IPv4 and IPv4-mapped addresses by the IPv4.
+test('clientKey: IPv6 reduced to its /64, IPv4 and ::ffff:a.b.c.d as the IPv4, anything else empty',async()=>{
+ const {clientKey}=await import('../functions/central/api/[[path]].js');
+ for(const ip of ['2001:db8:1:2::1','2001:0DB8:0001:0002:ffff:ffff:ffff:ffff','2001:db8:1:2:a:b:c:d','2001:DB8:1:2::','2001:db8:1:2:0:0:1.2.3.4','2001:db8:1:2::%eth0',' 2001:db8:1:2::abcd '])assert.equal(clientKey(ip),'2001:db8:1:2::/64',ip);
+ assert.notEqual(clientKey('2001:db8:1:3::1'),clientKey('2001:db8:1:2::1'));
+ assert.equal(clientKey('2001:db8::1'),'2001:db8:0:0::/64');assert.equal(clientKey('::1'),'0:0:0:0::/64');assert.equal(clientKey('fe80::1'),'fe80:0:0:0::/64');
+ assert.equal(clientKey('203.0.113.9'),'203.0.113.9');assert.equal(clientKey('::ffff:1.2.3.4'),'1.2.3.4');assert.equal(clientKey('::FFFF:1.2.3.4'),'1.2.3.4');assert.equal(clientKey('0:0:0:0:0:ffff:102:304'),'1.2.3.4');
+ for(const bad of ['',null,undefined,'x','1.2.3','256.1.1.1','2001:db8::1::2','1:2:3:4:5:6:7:8:9','1:2:3','12345::1','2001:db8:g::1','::ffff:999.1.1.1'])assert.equal(clientKey(bad),'',String(bad));
+});
+test('20 wrong passwords spread across one /64 lock that /64; another /64 and the IPv4 still sign in',async()=>{
+ const {default:worker,CentralQueue,sha}=await import('../workers/central/index.mjs');
+ const store=new Map(),storage={get:async k=>store.get(k),put:async(k,v)=>{store.set(k,v);},delete:async k=>{store.delete(k);},list:async()=>new Map(),transaction:async fn=>fn(storage),getAlarm:async()=>null,setAlarm:async()=>{}};
+ const env={AGENT_TOKEN:'a',SESSION_KEY:'b',STAFF_PASSWORD_HASH:await sha('right')},queue=new CentralQueue({storage},env);env.CENTRAL_QUEUE={idFromName:()=>'',get:()=>queue};
+ const login=(password,ip)=>api({request:site('/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json','cf-connecting-ip':ip},body:JSON.stringify({password})}),env:{CENTRAL:{fetch:request=>worker.fetch(request,env)}}});
+ for(let i=0;i<20;i++)assert.equal((await login('wrong','2001:db8:1:2::'+(i+1).toString(16))).status,401);
+ assert.equal((await login('right','2001:db8:1:2:ffff::9')).status,429,'another address in the same /64 is refused');
+ assert.equal((await login('right','2001:db8:1:3::1')).status,200,'a different /64 signs in');
+ assert.equal((await login('right','203.0.113.9')).status,200,'an IPv4 caller signs in');
+});
 test('invented session cookies and bearer values are answered by the Function; a real-shaped token is forwarded',async()=>{
  const seen=[];
  for(const headers of [{cookie:'central_session=x'},{authorization:'Bearer x'},{authorization:'Bearer '+'a'.repeat(60)},{cookie:'central_session='+TOKEN+'!'}]){

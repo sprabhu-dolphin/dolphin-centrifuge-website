@@ -23,20 +23,14 @@ import path from 'node:path';
 import {Knowledge} from './knowledge.mjs';
 import {publishRelease,moveActiveToTable,rowsOf,dailyShare,accountGuard,StopForToday,releaseId,sameSources,noRoom} from './publish-core.mjs';
 import {localD1,measurePublish,measureMove,planTotals} from './local-d1.mjs';
+import {d1Http,accountRows,ACCOUNT,DATABASE} from './d1-http.mjs';
 
 export const DAILY_ROWS_WRITTEN=30000,DAILY_ROWS_READ=100000,SIZE_CEILING_BYTES=400000000;
 export const ACCOUNT_ROWS_READ=4500000,ACCOUNT_ROWS_WRITTEN=90000;
-const account='b421c569a13f32171251c80aa3c491a0',database='fc438771-53ef-4ea6-b9d2-a1927fe9ba68';
-const endpoint=`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}/query`;
+const account=ACCOUNT,database=DATABASE;
 const args=process.argv.slice(2),localDir=args.includes('--local')?path.resolve(args[args.indexOf('--local')+1]):null,planOnly=args.includes('--plan'),moveActive=args.includes('--move-active');
 
-async function cloudQuery(sql,params=[]){
- if(Array.isArray(sql))sql=sql.join(';');
- for(let attempt=0;attempt<4;attempt++){
-  try{const r=await fetch(endpoint,{method:'POST',headers:{authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'content-type':'application/json'},body:JSON.stringify({sql,params}),signal:AbortSignal.timeout(90000)});const j=await r.json();if(!r.ok||!j.success||j.result?.some(x=>x.success===false)){const error=new Error('Cloud query failed: HTTP '+r.status+' codes '+(j.errors||[]).map(e=>e.code).join(','));error.permanent=r.status<500&&r.status!==429;throw error;}return j.result;
-  }catch(error){if(error.permanent||attempt===3)throw error;console.log('Retrying interrupted cloud batch');await new Promise(r=>setTimeout(r,2000*(attempt+1)));}
- }
-}
+const cloudQuery=d1Http();
 
 // The database's size now, from Cloudflare's database API: no query runs inside the database.
 async function databaseSize(){
@@ -44,15 +38,6 @@ async function databaseSize(){
  const j=await r.json().catch(()=>null),size=Number(j?.result?.file_size);
  if(!r.ok||!j?.success||!Number.isFinite(size))throw new Error('Cloudflare did not return the database size (HTTP '+r.status+')');
  return size;
-}
-// The whole account's D1 rows for the UTC day so far, from Cloudflare's analytics (every database, every caller).
-async function accountRows(){
- const day=new Date().toISOString().slice(0,10);
- const query='query($a:String!,$d:Date!){viewer{accounts(filter:{accountTag:$a}){d1AnalyticsAdaptiveGroups(limit:100,filter:{date:$d}){sum{rowsRead rowsWritten}}}}}';
- const r=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers:{authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'content-type':'application/json'},body:JSON.stringify({query,variables:{a:account,d:day}}),signal:AbortSignal.timeout(30000)});
- const j=await r.json().catch(()=>null),groups=j?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups;
- if(!r.ok||j?.errors?.length||!Array.isArray(groups))throw new Error('Cloudflare analytics did not answer (HTTP '+r.status+')');
- return groups.reduce((t,g)=>({read:t.read+(g.sum.rowsRead||0),written:t.written+(g.sum.rowsWritten||0)}),{read:0,written:0});
 }
 // A release or move already started under the current layout (its progress row exists); such a run is a resume.
 const progressStarted=async(cloud,key)=>{const row=((await cloud('SELECT value FROM knowledge_meta WHERE key=?',[key]))[0].results||[])[0];if(!row)return false;if(key.startsWith('move:'))return true;try{return JSON.parse(row.value).storage==='table';}catch{return false;}};
