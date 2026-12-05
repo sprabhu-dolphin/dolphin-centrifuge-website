@@ -1,18 +1,66 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { onRequest } from './functions/mcp/[[path]].js';
+import { clientHash, clientKey } from './workers/dolphin-mcp/src/clientKey.js';
 
-const worker = readFileSync(new URL('./workers/dolphin-mcp/src/index.js', import.meta.url), 'utf8');
-const proxy = readFileSync(new URL('./functions/mcp/[[path]].js', import.meta.url), 'utf8');
+const proxySource = readFileSync(new URL('./functions/mcp/[[path]].js', import.meta.url), 'utf8');
+const toml = readFileSync(new URL('./workers/dolphin-mcp/wrangler.toml', import.meta.url), 'utf8');
 
-test('MCP quote limiter keys on the connecting address only, never on a caller-supplied header', () => {
-  const line = worker.split('\n').find((l) => l.startsWith('const clientIp'));
-  assert.equal(line, "const clientIp = (request) => request.headers.get('CF-Connecting-IP') || '';");
-  assert.equal(/x-dolphin-client-ip/i.test(worker.replace(/\/\/.*$/gm, '')), false);
-  assert.equal(/x-dolphin-client-ip/i.test(proxy), false);
+function bindingSpy() {
+  const seen = [];
+  return { seen, MCP: { fetch: async (req) => { seen.push(req); return new Response('{"ok":true}', { status: 200 }); } } };
+}
+
+test('the trust in x-dolphin-client-ip rests on the Worker having no public address', () => {
+  assert.match(toml, /^workers_dev\s*=\s*false/m);
+  assert.doesNotMatch(proxySource, /workers\.dev/);
+  assert.doesNotMatch(proxySource, /await fetch\(/);
 });
 
-test('the /mcp proxy uses a service binding when the Pages project has one, the public address otherwise', () => {
-  assert.match(proxy, /context\.env\.MCP\.fetch\(upstream\)/);
-  assert.match(proxy, /: await fetch\(upstream\)/);
+test('proxy: x-dolphin-client-ip comes only from cf-connecting-ip, never copied from the caller', async () => {
+  const { seen, MCP } = bindingSpy();
+  const req = new Request('https://dolphincentrifuge.com/mcp', {
+    method: 'POST', body: '{}',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7', 'x-dolphin-client-ip': '198.51.100.1' },
+  });
+  const res = await onRequest({ request: req, env: { MCP } });
+  assert.equal(res.status, 200);
+  assert.equal(seen[0].headers.get('x-dolphin-client-ip'), '203.0.113.7');
+
+  const forged = new Request('https://dolphincentrifuge.com/mcp', { method: 'GET', headers: { 'x-dolphin-client-ip': '198.51.100.1' } });
+  await onRequest({ request: forged, env: { MCP } });
+  assert.equal(seen[1].headers.get('x-dolphin-client-ip'), null);
+});
+
+test('proxy: no binding answers 503 at once and never fetches a public address', async () => {
+  const realFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; return new Response(''); };
+  try {
+    for (const env of [{}, { MCP: {} }, { MCP: { fetch: 'nope' } }, undefined]) {
+      const res = await onRequest({ request: new Request('https://dolphincentrifuge.com/mcp'), env });
+      assert.equal(res.status, 503);
+    }
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(called, false);
+});
+
+const reqWith = (h) => new Request('https://dolphin-mcp/mcp', { headers: h });
+
+test('worker key: well-formed x-dolphin-client-ip, else CF-Connecting-IP, else unknown', () => {
+  assert.equal(clientKey(reqWith({ 'x-dolphin-client-ip': '203.0.113.7', 'cf-connecting-ip': '10.0.0.1' })), '203.0.113.7');
+  assert.equal(clientKey(reqWith({ 'x-dolphin-client-ip': '2001:db8::1' })), '2001:db8::1');
+  assert.equal(clientKey(reqWith({ 'x-dolphin-client-ip': 'not an ip', 'cf-connecting-ip': '10.0.0.1' })), '10.0.0.1');
+  assert.equal(clientKey(reqWith({ 'x-dolphin-client-ip': '1'.repeat(46) })), 'unknown');
+  assert.equal(clientKey(reqWith({ 'x-dolphin-client-ip': 'a:b:c:d:e:f:'.repeat(5) })), 'unknown');
+  assert.equal(clientKey(reqWith({})), 'unknown');
+});
+
+test('worker hash: 16 hex characters, stable, and unknown stays unknown', async () => {
+  const h = await clientHash('203.0.113.7');
+  assert.match(h, /^[0-9a-f]{16}$/);
+  assert.equal(await clientHash('203.0.113.7'), h);
+  assert.notEqual(await clientHash('203.0.113.8'), h);
+  assert.equal(await clientHash('unknown'), 'unknown');
 });

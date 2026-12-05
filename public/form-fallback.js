@@ -1,5 +1,5 @@
 /* Shown when a form post cannot reach the Worker (no reply, a Cloudflare error page instead of the Worker's JSON, HTTP 5xx or 429).
-   Owner order 2026-12-04: a lead must never be lost silently. The visitor gets Dolphin's phone number, the sales email address and a
+   A lead must never be lost silently: the visitor sees the call or email box for HTTP 5xx or 429. The visitor gets Dolphin's phone number, the sales email address and a
    ready-to-send email that already holds what they typed. Plain ES5, no dependencies, static file (costs no Worker request). */
 (function () {
   var SKIP_NAMES = /^(bot-field|website|cf-turnstile-response|dolphin_attribution|dip_attribution|email_confirm)$/i;

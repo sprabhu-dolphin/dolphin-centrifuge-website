@@ -60,6 +60,19 @@ export async function takeNotSavedEmailSlot(env, now = Date.now()) {
   return { send: false, summary: await firstTimeToday(env, 'form-summary', now) };
 }
 
+// Per-caller ceiling for quotes that arrive through the dolphin-mcp Worker (Round 4, job A). dolphin-mcp sends
+// X-Dolphin-MCP-Client = first 16 hex characters of SHA-256 of the caller's address (never the raw address). A missing or malformed
+// value shares one small bucket, 'mcpq:unknown'. One usage_meter upsert per call (0 rows written once the caller is over).
+export const MCP_QUOTES_PER_CALLER_DEFAULT = 3;
+const MCP_CLIENT_RE = /^[0-9a-f]{16}$/;
+export function mcpClientKind(request) {
+  const raw = String((request && request.headers && request.headers.get('X-Dolphin-MCP-Client')) || '').trim().toLowerCase();
+  return `mcpq:${MCP_CLIENT_RE.test(raw) ? raw : 'unknown'}`;
+}
+export async function takeMcpCallerSlot(env, request, now = Date.now()) {
+  return takeDailySlot(env, mcpClientKind(request), limit(env, 'MCP_QUOTES_PER_CALLER', MCP_QUOTES_PER_CALLER_DEFAULT), now);
+}
+
 export function summaryEmail(env, formKind) {
   const cap = limit(env, 'FORM_NOTSAVED_EMAIL_DAILY', FORM_NOTSAVED_EMAIL_DAILY_DEFAULT);
   const stored = limit(env, 'FORM_STORE_DAILY', FORM_STORE_DAILY_DEFAULT);

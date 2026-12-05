@@ -5,6 +5,8 @@
 // The shared total lives in usage_meter (kind 'reads', column rows_written holds the rows read), flushed in one upsert per 200 rows or 30 s.
 
 export const DAILY_ROWS_READ_DEFAULT = 300000;
+// The dashboard (/admin*) is refused earlier, so heavy dashboard use leaves the last 50,000 rows of the share to the beacons.
+export const DASHBOARD_ROWS_READ_DEFAULT = 250000;
 export const READ_KIND = 'reads';
 export const FLUSH_ROWS = 200;
 export const FLUSH_MS = 30000;

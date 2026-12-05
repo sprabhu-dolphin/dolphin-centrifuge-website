@@ -6,10 +6,13 @@
 //   1. size cap, origin check and bot check (no D1 work for refused requests),
 //   2. a per-address rate limit (Cloudflare rate limit binding, costs no D1 rows),
 //   3. a hard daily budget of rows written, kept in D1 table usage_meter. One atomic statement checks and adds, so a
-//      refused beacon writes nothing and an allowed one costs a single extra row.
+//      refused beacon writes nothing and an allowed one costs a single extra row. Before it, a per-address share
+//      (BEACON_ADDRESS_ROWS_DEFAULT) so one address cannot empty the shared budget: one more upsert per beacon at most.
 // Forms and calls are never counted against the budget and never refused because of it.
 
-export const BEACON_DAILY_ROWS_DEFAULT = 6000;
+export const BEACON_DAILY_ROWS_DEFAULT = 9000;
+// One address may use at most this many rows of the day's beacon budget (usage_meter kind 'beacon:<12 hex of SHA-256 of the address>').
+export const BEACON_ADDRESS_ROWS_DEFAULT = 1000;
 export const BEACON_ALERT_DAILY_DEFAULT = 50;
 export const BEACON_MAX_BODY_BYTES = 32768;
 // Rows written per beacon, worst case for each kind (D1 counts one row per index entry changed):
@@ -58,10 +61,27 @@ export async function checkBeaconRequest(request, env) {
   return { ok: true };
 }
 
-// Reads at most BEACON_MAX_BODY_BYTES characters; throws 'too_large' past that (a missing Content-Length cannot dodge the cap).
+// Reads the body as a stream and stops once it passes BEACON_MAX_BODY_BYTES bytes, throwing 'too_large' (a missing
+// Content-Length cannot make the Worker hold an oversize body in memory).
 export async function readBeaconBody(request) {
-  const text = await request.text();
-  if (text.length > BEACON_MAX_BODY_BYTES) throw new Error('too_large');
+  if (!request.body) return {};
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > BEACON_MAX_BODY_BYTES) {
+      try { await reader.cancel(); } catch { /* the refusal stands either way */ }
+      throw new Error('too_large');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  const text = new TextDecoder().decode(bytes);
   if (!text) return {};
   return JSON.parse(text);
 }
@@ -69,6 +89,77 @@ export async function readBeaconBody(request) {
 export function dailyBudget(env, name, fallback) {
   const value = Number(env && env[name]);
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+// usage_meter kind for one caller's share: 'beacon:' + first 12 hex of SHA-256 of CF-Connecting-IP ('beacon:unknown' without one).
+// The raw address is never stored.
+export async function beaconAddressKind(request) {
+  const ip = String((request && request.headers && request.headers.get('CF-Connecting-IP')) || '').trim();
+  if (!ip) return 'beacon:unknown';
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip)));
+  return 'beacon:' + [...digest.slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The day for which this isolate already knows the budget alert marker exists, so repeat refusals skip the marker query.
+let alertMarkedDay = '';
+
+/**
+ * Takes the beacon's rows from the caller's share first, then from the shared daily budget. Returns
+ *   { ok: true } | { ok: false, reason: 'address_budget' } | { ok: false, reason: 'daily_budget', firstToday: boolean }.
+ * D1 cost per beacon: before, one upsert on the shared 'beacon' row. Now at most ONE more: the per-address upsert (1 row written
+ * when allowed, 0 when refused; a refused address never touches the shared row). `firstToday` is true for exactly one call per
+ * UTC day (insert-or-ignore marker 'beacon-budget-alert', 1 row written once a day), so the caller sends one alert email.
+ */
+export async function reserveBeaconRows(env, request, rows, now = Date.now()) {
+  const addressBudget = dailyBudget(env, 'BEACON_ADDRESS_ROWS_WRITTEN', BEACON_ADDRESS_ROWS_DEFAULT);
+  if (!(await reserveDailyRows(env, await beaconAddressKind(request), rows, addressBudget, now))) {
+    return { ok: false, reason: 'address_budget' };
+  }
+  if (await reserveDailyRows(env, 'beacon', rows, dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT), now)) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'daily_budget', firstToday: await markBudgetAlert(env, now) };
+}
+
+// Atomic insert-or-ignore marker, set BEFORE the email goes out so two concurrent beacons cannot both send. False on D1 errors.
+async function markBudgetAlert(env, now) {
+  const day = utcDay(now);
+  if (alertMarkedDay === day || !env.DB) return false;
+  try {
+    const result = await env.DB.prepare(
+      `INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, 'beacon-budget-alert', 1, 1)
+       ON CONFLICT(day, kind) DO NOTHING RETURNING kind`
+    ).bind(day).all();
+    alertMarkedDay = day;
+    return Array.isArray(result.results) && result.results.length === 1;
+  } catch { return false; }
+}
+
+// Test hook: forget the isolate's marker cache.
+export function resetBeaconAlertCache() { alertMarkedDay = ''; }
+
+// Today's shared beacon total (one row read). null when D1 cannot answer.
+export async function beaconRowsUsed(env, now = Date.now()) {
+  try {
+    const row = await env.DB.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).bind(utcDay(now)).first();
+    return row ? Number(row.rows_written) || 0 : 0;
+  } catch { return null; }
+}
+
+export function beaconBudgetEmail(env, used, now = Date.now()) {
+  const limit = dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT);
+  const day = utcDay(now);
+  const subject = `Dolphin: website page-view recording stopped for ${day} at its daily limit`;
+  const text = [
+    subject, '',
+    `Page-view and click recording for visitors reached its daily limit on ${day} (UTC) and stopped until 00:00 UTC (7 PM Eastern).`,
+    `Used: ${used === null ? 'unknown' : used.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} rows.`,
+    'Nothing else is affected: form leads and phone calls are still saved and emailed as usual.',
+    'This is the only email about it today.',
+  ].join('\n');
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const html = `<div style="font-family:Arial,sans-serif;color:#1f2937;max-width:760px;line-height:1.45;"><h2 style="color:#9f1239;margin:0 0 12px;">${esc(subject)}</h2>${text.split('\n').slice(2).filter(Boolean).map((l) => `<p>${esc(l)}</p>`).join('')}</div>`;
+  return { subject, text, html };
 }
 
 // Atomically adds `rows` to today's meter for `kind` unless that would pass `budget`. True when the work may go ahead.

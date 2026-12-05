@@ -208,3 +208,22 @@ CREATE INDEX IF NOT EXISTS idx_calls_phone_digits ON calls(caller_phone_digits);
 CREATE INDEX IF NOT EXISTS idx_calls_matched_visitor ON calls(matched_visitor_id);
 CREATE INDEX IF NOT EXISTS idx_calls_match_status ON calls(match_status);
 CREATE INDEX IF NOT EXISTS idx_calls_deleted ON calls(deleted);
+
+-- Read bounds and the daily usage meter, copied unchanged from schema-read-bounds-v1.sql and schema-usage-meter-v1.sql.
+-- Production already has these (index names read from the live database 2026-12-05); here so a new database needs only schema.sql.
+CREATE INDEX IF NOT EXISTS idx_submissions_created_at ON submissions(created_at);
+CREATE INDEX IF NOT EXISTS idx_submissions_email_lower ON submissions(LOWER(email));
+CREATE INDEX IF NOT EXISTS idx_submissions_company_lower ON submissions(LOWER(company));
+-- The same normalisation as phoneNormSql() in index.js; the expression must stay identical for SQLite to use the index.
+CREATE INDEX IF NOT EXISTS idx_submissions_phone_norm ON submissions(
+  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'(',''),')',''),'.',''),'+',''));
+CREATE INDEX IF NOT EXISTS idx_visitor_profiles_contact_phone_norm ON visitor_profiles(
+  REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(contact_phone,' ',''),'-',''),'(',''),')',''),'.',''),'+',''))
+  WHERE contact_phone != '';
+CREATE TABLE IF NOT EXISTS usage_meter (
+  day           TEXT    NOT NULL,
+  kind          TEXT    NOT NULL,
+  rows_written  INTEGER NOT NULL DEFAULT 0,
+  requests      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, kind)
+) WITHOUT ROWID;

@@ -1,6 +1,6 @@
 // Dolphin Centrifuge remote MCP server (Streamable HTTP, stateless, JSON responses).
 // Public URL: https://dolphincentrifuge.com/mcp, proxied by the Pages Function
-// functions/mcp/[[path]].js to https://dolphin-mcp.dolphin-centrifuge.workers.dev/mcp.
+// functions/mcp/[[path]].js over the service binding MCP (the only way in; workers_dev = false).
 // Read-only tools plus request_quote, which hands the request to the existing
 // dolphin-contact-form Worker (service binding) so the lead follows the same
 // D1 + sales notification path as the website form.
@@ -13,6 +13,7 @@ import {
 } from './catalog.js';
 import { getAlfaLavalPublishedFigures, listAlfaLavalPublishedDocuments } from './alfaLavalPublished.js';
 import { getMachineDatasheetTool, listMachinesTool } from './machineDatasheets.js';
+import { clientHash, clientKey } from './clientKey.js';
 import {
   GET_DATASHEET_DESCRIPTION, GET_DATASHEET_TOOL, LIST_MACHINES_DESCRIPTION, LIST_MACHINES_TOOL,
 } from '../../../src/lib/machineDatasheets.mjs';
@@ -149,16 +150,13 @@ function buildServer(env, request) {
   return server;
 }
 
-// The connecting address only. Cloudflare sets CF-Connecting-IP itself, so a caller cannot choose it. (Before 2026-12-04 a
-// caller-supplied x-dolphin-client-ip header was trusted first, so a new value per request defeated the rate limit.)
-// Behind the /mcp Pages proxy every caller shares the proxy's address, so the limit there is shared; the daily cap
-// on MCP quotes in the contact Worker is the guard that does not depend on the address.
-const clientIp = (request) => request.headers.get('CF-Connecting-IP') || '';
-
+// Rate-limit key: see clientKey.js. x-dolphin-client-ip is safe to use because workers_dev = false (wrangler.toml), so the
+// only way in is the Pages service binding, whose Function sets that header itself from cf-connecting-ip. (Before 2026-12-04
+// this Worker had a public workers.dev address, where a caller could have chosen the header.)
 async function submitQuote(args, env, request) {
-  const ip = clientIp(request) || 'unknown';
+  const key = clientKey(request);
   if (env.QUOTE_LIMIT) {
-    const { success } = await env.QUOTE_LIMIT.limit({ key: ip });
+    const { success } = await env.QUOTE_LIMIT.limit({ key });
     if (!success) return { error: `Too many quote requests. Try again in a minute or call ${CONTACT.phone}.` };
   }
   if (!env.CONTACT || !env.MCP_SUBMIT_KEY) {
@@ -205,7 +203,8 @@ async function submitQuote(args, env, request) {
     const v = request.headers.get(h);
     if (v) headers.set(h, v);
   }
-  if (clientIp(request)) headers.set('CF-Connecting-IP', clientIp(request));
+  // The contact Worker's per-caller daily ceiling keys on this hash; the raw address is not sent.
+  headers.set('X-Dolphin-MCP-Client', await clientHash(key));
   let res, body;
   try {
     res = await env.CONTACT.fetch('https://dolphin-contact-form/', { method: 'POST', headers, body: JSON.stringify(fields) });

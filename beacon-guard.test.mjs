@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from './workers/contact-form/index.js';
 import {
   BEACON_MAX_BODY_BYTES, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR, checkBeaconRequest, isAllowedBeaconOrigin,
-  isWellFormedVisitorId, looksLikeBot, reserveDailyRows, utcDay,
+  isWellFormedVisitorId, looksLikeBot, reserveDailyRows, utcDay, BEACON_DAILY_ROWS_DEFAULT, BEACON_ADDRESS_ROWS_DEFAULT,
+  beaconAddressKind, readBeaconBody, reserveBeaconRows, resetBeaconAlertCache,
 } from './workers/contact-form/beacon-guard.js';
 
 const METER_SQL = readFileSync(new URL('./workers/contact-form/schema-usage-meter-v1.sql', import.meta.url), 'utf8');
@@ -85,21 +86,39 @@ test('origin, bot, size and visitor id checks', async () => {
   assert.equal((await checkBeaconRequest(req(browserHeaders), {})).ok, true);
 });
 
+// The Worker runs every query through the read meter, which turns first() into all() (read-meter.js), so the fake answers
+// the same rows through both. usage_meter upserts behave like the real ones: every kind ('form', 'mcpq:<hash>', 'beacon:<hash>',
+// ...) keeps its own count and refuses past the cap the statement binds. `meterAllows: false` refuses the shared 'beacon' bucket.
 function recordingDb({ meterAllows = true, mcpCount = 0, failInsert = false } = {}) {
   const writes = [];
+  const meter = new Map();
+  const rowsFor = (sql, values = []) => {
+    if (sql.includes("attribution_source = 'mcp'")) return [{ n: mcpCount }];
+    if (!sql.includes('INSERT INTO usage_meter')) return [];
+    if (sql.includes('DO NOTHING')) {
+      const key = `${sql.includes("'beacon-budget-alert'") ? 'beacon-budget-alert' : values[1]}`;
+      if (meter.has(key)) return [];
+      meter.set(key, 1);
+      return [{ kind: key }];
+    }
+    // reserveDailyRows binds (day, kind, rows, budget); takeDailySlot binds (day, kind, cap) and adds 1.
+    const [, kind, a, b] = values;
+    const add = values.length === 4 ? a : 1;
+    const cap = values.length === 4 ? b : a;
+    if (kind === 'beacon' && !meterAllows) return [];
+    const total = (meter.get(kind) || 0) + add;
+    if (meter.has(kind) && total > cap) return [];
+    meter.set(kind, total);
+    return [{ rows_written: total }];
+  };
   return {
     writes,
+    meter,
     prepare(sql) {
       return {
         bind(...values) { this.values = values; return this; },
-        all: async function () {
-          if (sql.includes('usage_meter')) return { results: meterAllows ? [{ rows_written: 12 }] : [] };
-          return { results: [] };
-        },
-        first: async function () {
-          if (sql.includes("attribution_source = 'mcp'")) return { n: mcpCount };
-          return null;
-        },
+        all: async function () { return { results: rowsFor(sql, this.values) }; },
+        first: async function () { return rowsFor(sql, this.values)[0] ?? null; },
         run: async function () {
           writes.push({ sql, values: this.values });
           if (failInsert && sql.includes('INSERT INTO submissions')) throw new Error('db_failed');
@@ -162,7 +181,7 @@ async function submitLead(db, { emailOk = true, mcp = false, env = {} } = {}) {
   };
   try {
     const headers = { 'Content-Type': 'application/json' };
-    if (mcp) headers['X-Dolphin-MCP-Key'] = 'mcp-secret';
+    if (mcp) { headers['X-Dolphin-MCP-Key'] = 'mcp-secret'; headers['X-Dolphin-MCP-Client'] = '0123456789abcdef'; }
     const response = await worker.fetch(
       new Request('https://worker.example/', { method: 'POST', headers, body: JSON.stringify({ ...leadFields, 'cf-turnstile-response': 'tok' }) }),
       { DB: db, RESEND_API_KEY: 're_test', TURNSTILE_SECRET_KEY: 'ts', MCP_SUBMIT_KEY: 'mcp-secret', ...env }, { waitUntil() {} },
@@ -224,10 +243,135 @@ test('MCP quotes stop at the daily cap before anything is stored or emailed', as
 test('MCP quote cap fails closed when D1 cannot count, but a normal form lead is not affected by it', async () => {
   const broken = recordingDb();
   const realPrepare = broken.prepare.bind(broken);
-  broken.prepare = (sql) => { const s = realPrepare(sql); if (sql.includes("attribution_source = 'mcp'")) s.first = async () => { throw new Error('D1 refused'); }; return s; };
+  broken.prepare = (sql) => { const s = realPrepare(sql); if (sql.includes("attribution_source = 'mcp'")) { s.first = async () => { throw new Error('D1 refused'); }; s.all = s.first; } return s; };
   const original = console.error; console.error = () => {};
   try {
     assert.equal((await submitLead(broken, { mcp: true })).response.status, 503);
     assert.equal((await submitLead(broken, { mcp: false })).response.status, 200);
   } finally { console.error = original; }
+});
+
+// ── Round 4 job B: per-address share, 9,000 shared default, one alert email a day ──
+test('shared beacon default is 9,000 rows and one address may use 1,000 of them', () => {
+  assert.equal(BEACON_DAILY_ROWS_DEFAULT, 9000);
+  assert.equal(BEACON_ADDRESS_ROWS_DEFAULT, 1000);
+});
+
+const fromAddress = (ip) => new Request('https://worker.example/track/pageview', { method: 'POST', headers: ip ? { 'CF-Connecting-IP': ip } : {} });
+
+test('address kind is a 12-hex hash of the address, never the address itself', async () => {
+  const kind = await beaconAddressKind(fromAddress('203.0.113.9'));
+  assert.match(kind, /^beacon:[0-9a-f]{12}$/);
+  assert.equal(kind, await beaconAddressKind(fromAddress('203.0.113.9')));
+  assert.notEqual(kind, await beaconAddressKind(fromAddress('203.0.113.10')));
+  assert.equal(await beaconAddressKind(fromAddress('')), 'beacon:unknown');
+});
+
+test('per-address share refuses one address while the shared budget has room, and never charges the shared bucket', async () => {
+  resetBeaconAlertCache();
+  const db = meterDb();
+  const env = { DB: sqliteD1(db), BEACON_ADDRESS_ROWS_WRITTEN: '30' };
+  const results = [];
+  for (let i = 0; i < 4; i++) results.push(await reserveBeaconRows(env, fromAddress('203.0.113.9'), 12));
+  assert.deepEqual(results.map((r) => r.ok ? 'ok' : r.reason), ['ok', 'ok', 'address_budget', 'address_budget']);
+  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 24);
+  // Another address still gets in: the shared bucket (9,000) has plenty of room.
+  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.7'), 12)).ok, true);
+  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 36);
+  // At most one extra usage_meter row per address, plus the shared row.
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM usage_meter').get().n, 3);
+});
+
+test('exhausted shared budget marks the alert exactly once a day, even across isolates', async () => {
+  resetBeaconAlertCache();
+  const db = meterDb();
+  const env = { DB: sqliteD1(db), BEACON_DAILY_ROWS_WRITTEN: '12' };
+  assert.equal((await reserveBeaconRows(env, fromAddress('203.0.113.9'), 12)).ok, true);
+  const first = await reserveBeaconRows(env, fromAddress('198.51.100.7'), 12);
+  assert.deepEqual(first, { ok: false, reason: 'daily_budget', firstToday: true });
+  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.8'), 12)).firstToday, false);
+  resetBeaconAlertCache(); // a fresh isolate: the D1 marker still says "already sent"
+  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.9'), 12)).firstToday, false);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind = 'beacon-budget-alert'`).get().n, 1);
+});
+
+async function beaconsWithMail(db, count, env = {}) {
+  const originalFetch = globalThis.fetch; const originalError = console.error; const mails = []; const answers = [];
+  console.error = () => {};
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('api.resend.com')) mails.push(JSON.parse(options.body));
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    for (let i = 0; i < count; i++) {
+      const response = await beacon(db, { ...browserHeaders, 'CF-Connecting-IP': `198.51.100.${i + 1}` }, pageviewBody, { RESEND_API_KEY: 're_test', ...env });
+      answers.push(await response.json());
+    }
+  } finally { globalThis.fetch = originalFetch; console.error = originalError; }
+  return { mails, answers };
+}
+
+test('shared budget used up: one plain alert email the first time, none for the next refusals', async () => {
+  resetBeaconAlertCache();
+  const db = recordingDb({ meterAllows: false });
+  const { mails, answers } = await beaconsWithMail(db, 3);
+  assert.deepEqual(answers, Array(3).fill({ success: true, recorded: false, reason: 'daily_budget' }));
+  assert.equal(mails.length, 1);
+  assert.match(mails[0].subject, /page-view recording stopped/);
+  assert.match(mails[0].text, /Nothing else is affected/);
+  assert.match(mails[0].text, /of 9,000 rows/);
+  assert.doesNotMatch(mails[0].text + mails[0].subject, /\u2014/);
+  assert.equal(db.writes.length, 0);
+  // A second isolate the same day: the D1 marker stops it.
+  resetBeaconAlertCache();
+  assert.equal((await beaconsWithMail(db, 1)).mails.length, 0);
+});
+
+test('per-address refusal answers address_budget and sends no email', async () => {
+  resetBeaconAlertCache();
+  const db = recordingDb();
+  const originalFetch = globalThis.fetch; const mails = [];
+  globalThis.fetch = async (url) => { if (String(url).includes('api.resend.com')) mails.push(url); return new Response('{}'); };
+  try {
+    const env = { BEACON_ADDRESS_ROWS_WRITTEN: '12', RESEND_API_KEY: 're_test' };
+    const headers = { ...browserHeaders, 'CF-Connecting-IP': '203.0.113.9' };
+    assert.equal((await (await beacon(db, headers, pageviewBody, env)).json()).success, true);
+    assert.deepEqual(await (await beacon(db, headers, pageviewBody, env)).json(), { success: true, recorded: false, reason: 'address_budget' });
+  } finally { globalThis.fetch = originalFetch; }
+  assert.equal(db.meter.get('beacon'), 12, 'the refused beacon did not charge the shared bucket');
+  assert.equal(mails.length, 0);
+});
+
+test('beacon body without Content-Length is read as a stream and refused past 32 KB', async () => {
+  let pulled = 0;
+  const chunk = new Uint8Array(8192).fill(32);
+  const stream = new ReadableStream({ pull(controller) { pulled++; controller.enqueue(chunk); } }); // never ends on its own
+  const request = new Request('https://worker.example/track/pageview', { method: 'POST', body: stream, duplex: 'half' });
+  await assert.rejects(readBeaconBody(request), /too_large/);
+  assert.ok(pulled <= 6, `stopped after ${pulled} chunks`);
+  const small = new Request('https://worker.example/track/pageview', { method: 'POST', body: '{"a":1}' });
+  assert.deepEqual(await readBeaconBody(small), { a: 1 });
+  assert.deepEqual(await readBeaconBody(new Request('https://worker.example/', { method: 'POST' })), {});
+});
+
+test('stored lead whose email send throws: marked not emailed and the visitor still sees success', async () => {
+  const db = recordingDb();
+  const originalFetch = globalThis.fetch; const originalError = console.error;
+  console.error = () => {};
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('challenges.cloudflare.com')) return Response.json({ success: true, hostname: 'dolphincentrifuge.com', action: 'contact' });
+    if (String(url).includes('api.resend.com')) throw new TypeError('fetch failed');
+    return new Response('{}');
+  };
+  try {
+    const response = await worker.fetch(
+      new Request('https://worker.example/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...leadFields, 'cf-turnstile-response': 'tok' }) }),
+      { DB: db, RESEND_API_KEY: 're_test', TURNSTILE_SECRET_KEY: 'ts' }, { waitUntil() {} },
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).success, true);
+  } finally { globalThis.fetch = originalFetch; console.error = originalError; }
+  const mark = db.writes.find((w) => w.sql.includes('UPDATE submissions SET admin_notes'));
+  assert.ok(mark, 'row is marked');
+  assert.match(mark.values[0], /^EMAIL NOT SENT to sales \(HTTP 0\)/);
 });

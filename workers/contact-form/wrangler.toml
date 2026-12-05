@@ -60,7 +60,8 @@ database_id  = "f6a6be5e-24fb-423c-807e-7a25ff4e76e5"
 #   wrangler secret put DC_ADMIN_TOKEN_HASH
 #   wrangler secret put REPORT_TOKEN_HASH
 #
-# STEP 3 — Create the database table:
+# STEP 3 — Create the tables and indexes (schema.sql alone is enough for a new database; it already includes
+#   schema-read-bounds-v1.sql and schema-usage-meter-v1.sql, which stay for history):
 #   wrangler d1 execute dolphin-submissions --file=schema.sql --remote
 #
 # STEP 4 — Deploy the worker:
@@ -90,9 +91,9 @@ database_id  = "f6a6be5e-24fb-423c-807e-7a25ff4e76e5"
 
 # Public beacons (/track/pageview, /track/event): at most 20 per minute per visitor address. This costs no D1 rows.
 # The real guard is the daily row budget in usage_meter (schema-usage-meter-v1.sql); see beacon-guard.js.
-# Optional vars: BEACON_DAILY_ROWS_WRITTEN (default 6000), BEACON_ALERT_DAILY (default 50), MCP_QUOTES_PER_DAY (default 25),
+# Optional vars: BEACON_DAILY_ROWS_WRITTEN (default 9000), BEACON_ADDRESS_ROWS_WRITTEN (per-address share, default 1000), BEACON_ALERT_DAILY (default 50), MCP_QUOTES_PER_DAY (default 25),
 # FORM_STORE_DAILY (stored form posts a day, default 200), FORM_NOTSAVED_EMAIL_DAILY (NOT SAVED owner emails a day, default 40),
-# FORMS_DAILY_ROWS_READ (this Worker's share of the account's daily D1 reads, default 300000; only /admin and the beacons are refused past it).
+# FORMS_DAILY_ROWS_READ (this Worker's share of the account's daily D1 reads, default 300000; /admin is refused at FORMS_DASHBOARD_ROWS_READ, default 250000, the beacons at the full share).
 [[ratelimits]]
 name = "BEACON_LIMIT"
 namespace_id = "1802"

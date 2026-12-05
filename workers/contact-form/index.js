@@ -1,4 +1,4 @@
-import { verifyTurnstile } from './turnstile.js';
+import { checkTurnstile } from './turnstile.js';
 // =============================================================
 // Dolphin Centrifuge — Contact Form Cloudflare Worker
 // Routes:
@@ -21,12 +21,12 @@ import { savedLeadEventId, scheduleOpenAiLead } from './openai-ads.mjs';
 import { chatgptFunnelWindow, loadChatgptFunnel } from './chatgpt-funnel.mjs';
 import { talkrouteCallRaw } from './talkroute.js';
 import {
-  BEACON_ALERT_DAILY_DEFAULT, BEACON_DAILY_ROWS_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR,
-  checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveDailyRows, utcDay,
+  BEACON_ALERT_DAILY_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR, beaconBudgetEmail, beaconRowsUsed,
+  checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveBeaconRows, reserveDailyRows, utcDay,
 } from './beacon-guard.js';
 import { checkAllDatabaseSizes } from './size-alarm.js';
-import { takeFormStoreSlot, takeNotSavedEmailSlot, summaryEmail } from './form-guard.js';
-import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT } from './read-meter.js';
+import { takeFormStoreSlot, takeNotSavedEmailSlot, takeMcpCallerSlot, summaryEmail } from './form-guard.js';
+import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT, DASHBOARD_ROWS_READ_DEFAULT } from './read-meter.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
 const SOURCE_RETRY_COUNT = 2;
@@ -162,7 +162,7 @@ export function stripSiteRoutePrefix(request) {
 }
 
 // This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the dashboard routes
-// (/admin*) and the two visitor beacons are ever refused when the share is used up; form posts, phone calls, the Talkroute webhook and
+// (/admin*, refused at 250,000) and the two visitor beacons (refused at the full share) are ever refused; form posts, phone calls, the Talkroute webhook and
 // the daily lead monitor only record their reads and always run.
 const ENFORCED_READ_PATHS = (path) => path.startsWith('/admin') || path === '/track/pageview' || path === '/track/event';
 
@@ -170,7 +170,13 @@ export async function guardedFetch(request, env, ctx) {
   if (!env.DB) return worker.fetch(request, env, ctx);
   const path = new URL(request.url).pathname;
   const enforce = ENFORCED_READ_PATHS(path);
-  const meter = createReadMeter(env.DB, { budget: dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT) });
+  // Same shared counter for every route; only the refusal point differs. Dashboard routes stop at 250,000 rows read, the
+  // beacons at the full share, so the dashboard cannot silently stop page-view recording.
+  const share = dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT);
+  const budget = path.startsWith('/admin')
+    ? Math.min(share, dailyBudget(env, 'FORMS_DASHBOARD_ROWS_READ', DASHBOARD_ROWS_READ_DEFAULT))
+    : share;
+  const meter = createReadMeter(env.DB, { budget });
   let refused = false;
   const watched = {
     add: (rows) => meter.add(rows),
@@ -206,8 +212,18 @@ export default {
     if (!env.DB) return worker.scheduled(controller, env, ctx);
     const meter = createReadMeter(env.DB, { budget: dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT) });
     const guardedEnv = { ...env, DB: meteredD1(env.DB, meter, { enforce: false }) };
-    ctx.waitUntil(meter.settle());
-    return worker.scheduled(controller, guardedEnv, ctx);
+    // worker.scheduled hands its work to ctx.waitUntil; collect those promises so the meter settles AFTER the work
+    // (succeeded or failed), not before it with nothing pending.
+    const pending = [];
+    const innerCtx = {
+      waitUntil: (p) => { const q = Promise.resolve(p); pending.push(q); ctx.waitUntil(q); },
+      passThroughOnException: () => { if (typeof ctx.passThroughOnException === 'function') ctx.passThroughOnException(); },
+    };
+    const work = (async () => {
+      try { await worker.scheduled(controller, guardedEnv, innerCtx); } finally { await Promise.allSettled(pending); }
+    })();
+    ctx.waitUntil(work.finally(() => meter.settle()));
+    return work;
   },
 };
 
@@ -3449,6 +3465,25 @@ function beaconRefused(check) {
   });
 }
 
+// Per-address share, then the shared daily budget (beacon-guard.js reserveBeaconRows). The first shared refusal of a UTC day
+// sends ONE alert email to the owner, also counted against the beacon-alert email cap; it never delays the beacon answer.
+async function takeBeaconBudget(request, env, ctx, rows) {
+  const result = await reserveBeaconRows(env, request, rows);
+  if (!result.ok && result.firstToday) {
+    const alert = (async () => {
+      try {
+        if (!(await reserveDailyRows(env, 'beacon-alert', 1, dailyBudget(env, 'BEACON_ALERT_DAILY', BEACON_ALERT_DAILY_DEFAULT)))) return;
+        const mail = beaconBudgetEmail(env, await beaconRowsUsed(env));
+        await sendLeadMonitorEmail(env, mail.subject, mail.text, mail.html);
+      } catch (err) {
+        console.error('Beacon budget alert email failed:', err && err.message);
+      }
+    })();
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(alert); else await alert;
+  }
+  return result;
+}
+
 async function handlePageview(request, env, ctx) {
   const check = await checkBeaconRequest(request, env);
   if (!check.ok) return beaconRefused(check);
@@ -3475,12 +3510,9 @@ async function handlePageview(request, env, ctx) {
   }
   // The profile read tells us whether this visitor is new (12 rows written) or known (about 7) before we spend budget.
   const existing = await getVisitorProfile(env, attribution.visitorId);
-  const allowed = await reserveDailyRows(
-    env, 'beacon', existing ? ROWS_KNOWN_VISITOR : ROWS_NEW_VISITOR,
-    dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT),
-  );
-  if (!allowed) {
-    return new Response(JSON.stringify({ success: true, recorded: false, reason: 'daily_budget' }), {
+  const budget = await takeBeaconBudget(request, env, ctx, existing ? ROWS_KNOWN_VISITOR : ROWS_NEW_VISITOR);
+  if (!budget.ok) {
+    return new Response(JSON.stringify({ success: true, recorded: false, reason: budget.reason }), {
       status: 200, headers: CORS_HEADERS,
     });
   }
@@ -3530,11 +3562,8 @@ async function handleVisitorEvent(request, env, ctx) {
   if (!isWellFormedVisitorId(attribution.visitorId) || !attribution.sessionId) {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  const allowed = await reserveDailyRows(
-    env, 'beacon', ROWS_NEW_VISITOR,
-    dailyBudget(env, 'BEACON_DAILY_ROWS_WRITTEN', BEACON_DAILY_ROWS_DEFAULT),
-  );
-  if (!allowed) return new Response(null, { status: 204, headers: CORS_HEADERS });
+  const budget = await takeBeaconBudget(request, env, ctx, ROWS_NEW_VISITOR);
+  if (!budget.ok) return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(recordVisitorIntentEvent(env, eventType, target, linkText, attribution, visitorContext, page));
@@ -4385,11 +4414,12 @@ async function handlePartsSubmit(request, env, ctx) {
       );
     }
 
-    // Required Turnstile verification
-    const verified = await verifyTurnstile(
+    // Required Turnstile verification. A Siteverify outage answers 503 so the page shows the call or email box.
+    const turnstile = await checkTurnstile(
       body['cf-turnstile-response'], env.TURNSTILE_SECRET_KEY, request, 'parts_rfq'
     );
-    if (!verified) {
+    if (turnstile === 'unavailable') return formLimitResponse();
+    if (turnstile !== 'ok') {
       return new Response(
         JSON.stringify({ success: false, error: 'Please complete the security verification and try again. If it cannot load, call (248) 522-2573.' }),
         { status: 400, headers: CORS_HEADERS }
@@ -4643,17 +4673,27 @@ async function handleFormSubmit(request, env, ctx) {
     // authenticates with the shared MCP_SUBMIT_KEY secret instead.
     const viaMcp = await isMcpSubmission(request, env);
     let submissionId = null;
-    const verified = viaMcp || await verifyTurnstile(
+    // A Siteverify outage answers 503 (formLimitResponse) so the page shows the call or email box; a rejected token stays 400.
+    const turnstile = viaMcp ? 'ok' : await checkTurnstile(
       fields['cf-turnstile-response'], env.TURNSTILE_SECRET_KEY, request, 'contact'
     );
-    if (!verified) {
+    if (turnstile === 'unavailable') return formLimitResponse();
+    if (turnstile !== 'ok') {
       return new Response(
         JSON.stringify({ success: false, error: 'Please complete the security verification and try again. If it cannot load, call (248) 522-2573.' }),
         { status: 400, headers: CORS_HEADERS }
       );
     }
     // MCP quotes skip Turnstile (an agent cannot solve it), so they have a hard daily cap instead.
+    // Per caller first (3 a UTC day, form-guard.js takeMcpCallerSlot, one usage_meter upsert), then the world-wide 25.
     if (viaMcp) {
+      const callerState = await takeMcpCallerSlot(env, request);
+      if (callerState !== 'ok') {
+        return new Response(
+          JSON.stringify({ success: false, error: 'This AI agent has reached its daily limit for quote requests. Please email sales@dolphincentrifuge.com or call (248) 522-2573.' }),
+          { status: callerState === 'over' ? 429 : 503, headers: CORS_HEADERS }
+        );
+      }
       const mcpState = await mcpDailyQuoteState(env);
       if (mcpState !== 'ok') {
         return new Response(
@@ -4874,20 +4914,28 @@ async function handleFormSubmit(request, env, ctx) {
         return formLimitResponse();
       }
     }
-    const resendResponse = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from:     `${firstName} ${lastName} <noreply@dolphincentrifuge.com>`,
-        to:       ['sales@dolphincentrifuge.com'],
-        reply_to: email,
-        subject:  `Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
-        html:     emailHtml,
-      }),
-    });
+    // A network throw from the send is handled like a failed send (status 0): a stored lead is marked not emailed and the
+    // visitor still gets the success answer.
+    let resendResponse;
+    try {
+      resendResponse = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from:     `${firstName} ${lastName} <noreply@dolphincentrifuge.com>`,
+          to:       ['sales@dolphincentrifuge.com'],
+          reply_to: email,
+          subject:  `Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
+          html:     emailHtml,
+        }),
+      });
+    } catch (sendErr) {
+      console.error('Resend API unreachable:', sendErr && sendErr.message);
+      resendResponse = { ok: false, status: 0 };
+    }
 
     // The visitor is told "received" only when the lead reached sales (email) or was stored (dashboard).
     // If only one of the two worked, say so where the owner will see it.

@@ -65,3 +65,33 @@ test('both public handlers reject missing or invalid verification before saving 
   }
   assert.equal(fetchMock.mock.callCount(), 2);
 });
+
+test('checkTurnstile tells a Siteverify outage apart from a rejected token', async (t) => {
+  const { checkTurnstile } = await import('./turnstile.js');
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Timeout'); });
+  assert.equal(await checkTurnstile('test-token', 'test-secret', request, 'contact'), 'unavailable');
+  fetchMock.mock.mockImplementation(async () => new Response('unavailable', { status: 503 }));
+  assert.equal(await checkTurnstile('test-token', 'test-secret', request, 'contact'), 'unavailable');
+  fetchMock.mock.mockImplementation(async () => new Response('not JSON'));
+  assert.equal(await checkTurnstile('test-token', 'test-secret', request, 'contact'), 'unavailable');
+  fetchMock.mock.mockImplementation(async () => Response.json({ success: false, 'error-codes': ['timeout-or-duplicate'] }));
+  assert.equal(await checkTurnstile('test-token', 'test-secret', request, 'contact'), 'rejected');
+  fetchMock.mock.mockImplementation(async () => new Response('bad request', { status: 400 }));
+  assert.equal(await checkTurnstile('test-token', 'test-secret', request, 'contact'), 'rejected');
+  assert.equal(await checkTurnstile('', 'test-secret', request, 'contact'), 'rejected');
+});
+
+test('a Siteverify outage answers 503 with the call or email message so the page shows its fallback', async (t) => {
+  const env = { TURNSTILE_SECRET_KEY: 'test-secret', DB: { prepare() { throw new Error('Must not write a lead'); } } };
+  for (const outage of [async () => { throw new Error('network'); }, async () => new Response('down', { status: 502 })]) {
+    t.mock.method(globalThis, 'fetch', outage);
+    for (const path of ['/', '/parts']) {
+      const response = await worker.fetch(new Request(new URL(path, request.url), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ 'cf-turnstile-response': 'token' }),
+      }), env, {});
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /call \(248\) 522-2573 or email sales@dolphincentrifuge\.com/);
+    }
+    t.mock.restoreAll();
+  }
+});

@@ -73,3 +73,36 @@ test('read share: dashboard is refused with 503 once used up, beacons answer 200
   }), env, ctx);
   assert.ok(beacon.status === 200 || beacon.status === 204, 'beacons never fail the visitor (status ' + beacon.status + ')');
 });
+
+test('read share: the dashboard stops at 250,000 rows read, the beacons only at the full 300,000', async () => {
+  const token = 'test-token';
+  const hash = Buffer.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).toString('hex');
+  const today = new Date().toISOString().slice(0, 10);
+  const scenario = async (alreadyRead) => {
+    const { db } = meterDb();
+    db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, 'reads', ?, 1)`).run(today, alreadyRead);
+    // A fresh binding per scenario (the meter keeps one state per binding); non-meter queries read 1 row and find nothing.
+    const raw = { prepare: (sql) => { const mk = (args) => ({
+      bind: (...a) => mk(a),
+      all: async () => /usage_meter/.test(sql) ? { results: db.prepare(sql).all(...args), meta: { rows_read: 1 } } : { results: [], meta: { rows_read: 1 } },
+      run: async () => /usage_meter/.test(sql) ? (db.prepare(sql).run(...args), { meta: {} }) : { meta: { rows_read: 1 } },
+    }); return mk([]); } };
+    const env = { DB: raw, DC_ADMIN_TOKEN_HASH: hash };
+    const ctx = { waitUntil() {} };
+    const admin = await guardedFetch(new Request('https://x.test/admin/submissions', { headers: { Authorization: 'Bearer ' + token } }), env, ctx);
+    const pageview = await guardedFetch(new Request('https://x.test/track/pageview', {
+      method: 'POST',
+      headers: { Origin: 'https://dolphincentrifuge.com', 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'text/plain', 'CF-Connecting-IP': '203.0.113.9' },
+      body: JSON.stringify({ attribution: { visitor_id: 'abcdefgh12345678', session_id: 'dss_1234abcd' } }),
+    }), env, ctx);
+    return { admin: admin.status, beacon: (await pageview.json()).reason || 'recorded' };
+  };
+  const original = console.error; console.error = () => {};
+  try {
+    assert.deepEqual(await scenario(240000), { admin: 200, beacon: 'recorded' });
+    const between = await scenario(260000);
+    assert.equal(between.admin, 503, 'dashboard refused past 250,000');
+    assert.notEqual(between.beacon, 'read_share', 'beacons still run between 250,000 and 300,000');
+    assert.equal((await scenario(300000)).beacon, 'read_share');
+  } finally { console.error = original; }
+});

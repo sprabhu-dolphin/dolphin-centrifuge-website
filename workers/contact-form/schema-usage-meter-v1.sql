@@ -1,6 +1,6 @@
 -- Daily meter for the public visitor beacons (owner order 2026-12-04).
 -- One row per UTC day and kind. 'beacon' counts rows written reserved by /track/pageview and /track/event against the daily
--- budget (BEACON_DAILY_ROWS_WRITTEN, default 6000); 'beacon-alert' counts visitor-return alert emails (default 50 a day).
+-- budget (BEACON_DAILY_ROWS_WRITTEN, default 9000); 'beacon-alert' counts visitor-return alert emails (default 50 a day).
 -- WITHOUT ROWID: an update touches one row and no extra index entry, so a metered beacon costs one extra row written.
 -- Apply BEFORE deploying the Worker version that reads it:
 --   wrangler d1 execute dolphin-submissions --remote --file=schema-usage-meter-v1.sql
