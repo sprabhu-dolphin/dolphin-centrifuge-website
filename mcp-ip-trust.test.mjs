@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { onRequest } from './functions/mcp/[[path]].js';
+import { onRequest } from './workers/site-helpers/handlers/mcp/[[path]].js';
 import { clientHash, clientKey } from './workers/dolphin-mcp/src/clientKey.js';
 
-const proxySource = readFileSync(new URL('./functions/mcp/[[path]].js', import.meta.url), 'utf8');
+const proxySource = readFileSync(new URL('./workers/site-helpers/handlers/mcp/[[path]].js', import.meta.url), 'utf8');
 const toml = readFileSync(new URL('./workers/dolphin-mcp/wrangler.toml', import.meta.url), 'utf8');
 
 function bindingSpy() {

@@ -1,7 +1,7 @@
 // Rate-limit key for request_quote, and the hashed caller id handed to the contact-form Worker.
 //
 // Why x-dolphin-client-ip can be trusted here: this Worker has no public address (wrangler.toml: workers_dev = false, no routes),
-// so the only way in is the Pages service binding MCP used by functions/mcp/[[path]].js. That Function never copies an incoming
+// so the only way in is the Pages service binding MCP used by workers/site-helpers/handlers/mcp/[[path]].js. That Function never copies an incoming
 // x-dolphin-client-ip; it sets the header itself from Cloudflare's cf-connecting-ip, which a caller cannot choose.
 
 // IPv4 or IPv6 text (hex digits, dots, colons; an optional %zone is not expected from Cloudflare), at most 45 characters.

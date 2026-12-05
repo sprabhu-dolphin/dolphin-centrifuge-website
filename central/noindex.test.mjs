@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {isNoindexPage} from '../config/noindex-registry.mjs';
-import {onRequest} from '../functions/central/api/[[path]].js';
+import {onRequest} from '../workers/site-helpers/handlers/central/api/[[path]].js';
 
 test('private Central descendants stay outside sitemaps without hiding public technical pages',()=>{
  for(const path of ['/central','/central/','/central/index.html','/central/reports/example','/central/api/result/id','/admin/submissions','/used-oil/','/404.html'])assert.equal(isNoindexPage(path),true,path);

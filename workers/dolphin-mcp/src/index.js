@@ -1,6 +1,6 @@
 // Dolphin Centrifuge remote MCP server (Streamable HTTP, stateless, JSON responses).
 // Public URL: https://dolphincentrifuge.com/mcp, proxied by the Pages Function
-// functions/mcp/[[path]].js over the service binding MCP (the only way in; workers_dev = false).
+// workers/site-helpers/handlers/mcp/[[path]].js (Worker dolphin-site-helpers, zone routes) over the service binding MCP (the only way in; workers_dev = false).
 // Read-only tools plus request_quote, which hands the request to the existing
 // dolphin-contact-form Worker (service binding) so the lead follows the same
 // D1 + sales notification path as the website form.

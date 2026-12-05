@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {onRequest as api} from '../functions/central/api/[[path]].js';
-import {onRequest as agent} from '../functions/central/agent/[[path]].js';
+import {onRequest as api} from '../workers/site-helpers/handlers/central/api/[[path]].js';
+import {onRequest as agent} from '../workers/site-helpers/handlers/central/agent/[[path]].js';
 
 const binding=seen=>({fetch:async request=>{seen.push(request);return new Response('{"ok":true}',{status:200});}});
 async function noPublicFetch(run){
@@ -92,7 +92,7 @@ test('the Function always sets x-central-client from the caller address, overwri
 });
 // Round 4 follow-up (2026-12-05): an IPv6 caller is counted by its /64, IPv4 and IPv4-mapped addresses by the IPv4.
 test('clientKey: IPv6 reduced to its /64, IPv4 and ::ffff:a.b.c.d as the IPv4, anything else empty',async()=>{
- const {clientKey}=await import('../functions/central/api/[[path]].js');
+ const {clientKey}=await import('../workers/site-helpers/handlers/central/api/[[path]].js');
  for(const ip of ['2001:db8:1:2::1','2001:0DB8:0001:0002:ffff:ffff:ffff:ffff','2001:db8:1:2:a:b:c:d','2001:DB8:1:2::','2001:db8:1:2:0:0:1.2.3.4','2001:db8:1:2::%eth0',' 2001:db8:1:2::abcd '])assert.equal(clientKey(ip),'2001:db8:1:2::/64',ip);
  assert.notEqual(clientKey('2001:db8:1:3::1'),clientKey('2001:db8:1:2::1'));
  assert.equal(clientKey('2001:db8::1'),'2001:db8:0:0::/64');assert.equal(clientKey('::1'),'0:0:0:0::/64');assert.equal(clientKey('fe80::1'),'fe80:0:0:0::/64');

@@ -6,11 +6,13 @@ import path from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
 import { pagePaths, strayRules, writeStrayRedirects } from './scripts/build-stray-redirects.mjs';
 
-test('only the real Function paths run a Function: no catch-all route, no middleware', () => {
-  const routes = JSON.parse(readFileSync(new URL('./public/_routes.json', import.meta.url), 'utf8'));
-  assert.deepEqual(routes.include, ['/central/api/*', '/central/agent/*', '/api/ads-attribution', '/mcp', '/mcp/*']);
-  assert.deepEqual(routes.exclude, []);
-  assert.equal(existsSync(new URL('./functions/_middleware.js', import.meta.url)), false);
+test('the Pages project runs no Function: the helpers are a Worker on zone routes (round 5, 2026-12-05)', () => {
+  assert.equal(existsSync(new URL('./functions', import.meta.url)), false);
+  assert.equal(existsSync(new URL('./public/_routes.json', import.meta.url)), false);
+  for (const f of ['api/ads-attribution.js', 'central/agent/[[path]].js', 'central/api/[[path]].js', 'mcp/[[path]].js'])
+    assert.equal(existsSync(new URL('./workers/site-helpers/handlers/' + f, import.meta.url)), true, f);
+  const w = readFileSync(new URL('./workers/site-helpers/index.js', import.meta.url), 'utf8');
+  assert.ok(w.includes("'/api/ads-attribution'") && w.includes("'/central/api/'") && w.includes("'/central/agent/'") && w.includes("'/mcp/'"));
 });
 
 test('stray /1000 and //1000 rules cover each existing page and nothing else', () => {

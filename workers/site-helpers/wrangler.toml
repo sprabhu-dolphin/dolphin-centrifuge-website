@@ -1,0 +1,25 @@
+# Dolphin site helpers: the website's four helper programs (MCP proxy, Central api, Central agent, ads-attribution)
+# served as a Worker on the real domain by zone routes (10 routes: apex and www, see below), no longer as Pages Functions
+# (which also ran under every pages.dev address of the Pages project). The handlers are in handlers/ (moved from functions/).
+# Deploy: cd workers/site-helpers && npx wrangler deploy   (routes are added in the dashboard: the deploy token has no
+# zone Workers Routes permission).
+name = "dolphin-site-helpers"
+main = "index.js"
+account_id = "b421c569a13f32171251c80aa3c491a0"
+compatibility_date = "2026-03-28"
+workers_dev = false
+
+[[services]]
+binding = "MCP"
+service = "dolphin-mcp"
+
+[[services]]
+binding = "CENTRAL"
+service = "dolphin-central"
+
+[observability]
+enabled = false
+
+# Zone routes (added in the dashboard 2026-12-05; failure mode: fail open, as the Pages project had), for both
+# dolphincentrifuge.com and www.dolphincentrifuge.com: /central/api/*  /central/agent/*  /mcp  /mcp/*  /api/ads-attribution
+# Nothing else runs here. Compatibility date matches the Pages project's (2026-03-28); no variables or secrets are read.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { usedQuoteLeadDetail } from './src/lib/usedQuote.mjs';
-import { onRequest } from './functions/api/ads-attribution.js';
+import { onRequest } from './workers/site-helpers/handlers/api/ads-attribution.js';
 import { buildOpenAiAdsBootstrap } from './src/lib/openaiAds.mjs';
 
 const config = { pixelId: 'test-pixel', allowedHosts: ['dolphincentrifuge.com', 'www.dolphincentrifuge.com'] };
