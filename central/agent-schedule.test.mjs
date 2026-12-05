@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {checkSchedule,POLL_MS,CLOUD_CHECK_MS,MAX_RETRY_MS} from './agent-schedule.mjs';
 
 // The agent's 6-second timer against a Worker that fails or answers, on a fake clock.
@@ -41,7 +42,8 @@ test('the agent makes one claim per poll',async()=>{
  const body=src.slice(src.indexOf('async function poll()'),src.indexOf('async function collectFeedback'));
  assert.equal(body.match(/rpc\('claim'/g).length,1);
 });
-test('production runs in cloud mode: wrangler.jsonc sets CLOUD_ENABLED "true"',async()=>{
+// The Worker config lives in the website repo; the desk copy of this test has nothing to read and skips.
+test('production runs in cloud mode: wrangler.jsonc sets CLOUD_ENABLED "true"',{skip:!existsSync(new URL('../workers/central/wrangler.jsonc',import.meta.url))},async()=>{
  const {readFile}=await import('node:fs/promises');
  assert.match(await readFile(new URL('../workers/central/wrangler.jsonc',import.meta.url),'utf8'),/"CLOUD_ENABLED"\s*:\s*"true"/);
 });
