@@ -2,7 +2,7 @@ import {readInquiries} from './inquiries.mjs';
 import {CloudKnowledge} from './knowledge.mjs';
 import {cloudModel} from './model.mjs';
 import {answerQuestion} from '../../central/answer-core.mjs';
-import {meteredD1,storageMeter,DAILY_ROWS_READ,DAILY_ROWS_WRITTEN,LIMIT_MESSAGE} from './meter.mjs';
+import {meteredD1,storageMeter,DAILY_ROWS_READ,DAILY_ROWS_WRITTEN,LIMIT_MESSAGE,DAILY_QUESTIONS,QUESTIONS_MESSAGE,questionsKey} from './meter.mjs';
 const FAILURES={CENTRAL_DAILY_LIMIT:LIMIT_MESSAGE,KNOWLEDGE_INDEX_MISSING:"Central's search is being prepared. Please ask again later."};
 const SESSION_SECONDS=12*60*60, JOB_MS=30*60*1000;
 const encoder=new TextEncoder();
@@ -27,7 +27,7 @@ export const LIBRARY_ORIGINS=['http://192.168.68.57:8457','http://127.0.0.1:4420
 const LIBRARY_OPS=new Set(['login','logout','session','health','ask','feedback']);
 function libraryOrigin(request){const origin=request.headers.get('origin');return LIBRARY_ORIGINS.includes(origin)?origin:null;}
 const corsHeaders=origin=>({'access-control-allow-origin':origin,'access-control-allow-headers':'content-type, authorization','access-control-allow-methods':'GET, POST','access-control-max-age':'600','vary':'origin'});
-function allowedOrigin(request){const origin=request.headers.get('origin');return ['https://dolphincentrifuge.com','https://www.dolphincentrifuge.com','https://dolphin-centrifuge-website.pages.dev','https://codex-central-staff.dolphin-centrifuge-website.pages.dev'].includes(origin);}
+function allowedOrigin(request){const origin=request.headers.get('origin');return ['https://dolphincentrifuge.com','https://www.dolphincentrifuge.com'].includes(origin);}
 
 export default {
  async fetch(request,env){
@@ -60,7 +60,9 @@ async function handle(request,env,library){
    if(request.method==='POST'&&!allowedOrigin(request)&&!library)return json({error:'Please use the Central page to make this request.'},403);
    if(op==='login'&&request.method==='POST'){
     const data=await body(request,1000);
-    const ipHash=await sha(request.headers.get('cf-connecting-ip')||'unknown');
+    // Counted per caller (round 4): the Pages Function sets x-central-client from the caller's address; without either
+    // header the key is random, so a missing address is never one lock shared by every caller.
+    const ipHash=await sha(request.headers.get('x-central-client')||request.headers.get('cf-connecting-ip')||crypto.randomUUID());
     // The password is checked before anything else; failures are counted in the queue object's memory, never stored.
     const ok=typeof data.password==='string'&&equal(await sha(data.password),env.STAFF_PASSWORD_HASH);
     const rate=await rpc('login-attempt',{key:ipHash,ok});if(rate.status!==200)return rate;
@@ -100,9 +102,9 @@ export class CentralQueue{
  async schedule(){const alarm=await this.state.storage.getAlarm();if(alarm===null)await this.state.storage.setAlarm(Date.now()+60000);}
  async clean(now=Date.now()){
   const rows=await this.state.storage.list();const expired=[];
-  let live=0;for(const [key,value] of rows){if(value.expiresAt&&value.expiresAt<=now)expired.push(key);else if(!key.startsWith('d1-usage:'))live++;}
+  let live=0;for(const [key,value] of rows){if(value.expiresAt&&value.expiresAt<=now)expired.push(key);else if(!key.startsWith('d1-usage:')&&!key.startsWith('questions:'))live++;}
   if(expired.length)await this.state.storage.delete(expired);
-  // The day's D1 usage record alone does not keep the alarm running.
+  // The day's D1 usage and question count records alone do not keep the alarm running.
   return live;
  }
  // Every D1 query runs through the daily share (meter.mjs).
@@ -139,6 +141,8 @@ export class CentralQueue{
  async fetch(request){
   const route=new URL(request.url).pathname.slice(1),data=await request.json(),now=Date.now(),storage=this.state.storage;
   // Only routes that store expiring records need the cleaning alarm (round 3: a health check or a login writes nothing).
+  // The day's question ceiling (round 4): refused before any job, D1 query or model call.
+  if(route==='ask'&&((await storage.get(questionsKey(now)))?.count||0)>=DAILY_QUESTIONS)return json({error:QUESTIONS_MESSAGE,limit:true},429);
   if(this.env.CLOUD_ENABLED!=='true'&&['ask','agent/claim','feedback'].includes(route))await this.schedule();
   if(route==='login-attempt'){
    // Wrong passwords are counted in this object's memory only (owner order 2026-12-04, round 3): a failed login writes
@@ -147,7 +151,8 @@ export class CentralQueue{
    const failures=this.failures??=new Map();for(const [k,v] of failures)if(v.until<=now)failures.delete(k);
    const record=failures.get(data.key);
    if(record&&record.count>=20)return json({error:'Too many sign-in attempts. Please wait ten minutes.'},429);
-   if(!data.ok){const r=record||{count:0,until:now+10*60000};r.count++;failures.set(data.key,r);}
+   // At most 5,000 addresses are remembered; when full, the oldest is dropped (round 4), so the Map cannot grow without end.
+   if(!data.ok){const r=record||{count:0,until:now+10*60000};r.count++;failures.delete(data.key);if(failures.size>=5000)failures.delete(failures.keys().next().value);failures.set(data.key,r);}
    return json({ok:true});
   }
   if(route==='health'){
@@ -163,6 +168,7 @@ export class CentralQueue{
    if([...jobs.values()].filter(j=>j.expiresAt>now&&['queued','running'].includes(j.status)).length>=12)return json({error:'Central has several questions waiting. Please try again shortly.'},429);
    if(this.env.CLOUD_ENABLED!=='true'){const meta=await tx.get('agent');if(!meta||now-meta.lastSeen>90000)return json({error:'The Dolphin knowledge computer is offline. Please try again when it is connected.'},503);}
    else if(!this.env.KNOWLEDGE||!this.env.ANTHROPIC_API_KEY)return json({error:'Central is temporarily unavailable.'},503);
+   const day=questionsKey(now),count=await tx.get(day);await tx.put(day,{count:(count?.count||0)+1,expiresAt:Date.parse(day.slice(10))+2*86400000});
    const id=crypto.randomUUID();await tx.put('job:'+id,{id,...data,status:'queued',stage:'Waiting for the answer engine',createdAt:now,expiresAt:now+JOB_MS});if(this.env.CLOUD_ENABLED==='true')await tx.setAlarm(now+1000);return json({id},202);
   });
   if(route==='result'){

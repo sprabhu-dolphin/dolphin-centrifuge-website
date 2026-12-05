@@ -5,6 +5,11 @@
 // (7 PM Eastern), with D1's own. Round 3 (2026-12-04): a question reads about 440 rows and a feedback writes 1, so
 // 150,000 read (about 340 questions) and 2,000 written leave the rest of the account's day to the other sites.
 export const DAILY_ROWS_READ=150000,DAILY_ROWS_WRITTEN=2000;
+// Questions answered per UTC day, staff console and library together (round 4). It caps the model spend: a question
+// makes up to 5 model calls of at most 6,500 output tokens each (answer-core.mjs), about $1 at worst, so about $60 a day.
+export const DAILY_QUESTIONS=60;
+export const QUESTIONS_MESSAGE=`Central has answered its ${DAILY_QUESTIONS} questions for today. It opens again at 7 PM Eastern (midnight UTC).`;
+export const questionsKey=(now=Date.now())=>'questions:'+new Date(now).toISOString().slice(0,10);
 export const LIMIT_MESSAGE="Central has used its share of today's database reads and stops until 7 PM Eastern (00:00 UTC). Please ask again after that.";
 export const usageKey=(now=Date.now())=>'d1-usage:'+new Date(now).toISOString().slice(0,10);
 

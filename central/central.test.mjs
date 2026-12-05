@@ -98,3 +98,16 @@ test('a signed-in health check writes nothing and arms no alarm',async()=>{
  for(let i=0;i<5;i++)assert.equal((await request(env,'/central/api/health',{token})).status,200);
  assert.equal(storage.map.size,0);assert.equal(storage.alarm,null);
 });
+// Round 4 (C2): the login counter is per caller (x-central-client, set by the Pages Function), and its memory is capped.
+test('20 wrong passwords from address A lock only A; the right password from address B signs in',async()=>{
+ const {env,queue}=await setup();
+ const login=(password,client)=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json','x-central-client':client},body:JSON.stringify({password})}),env);
+ for(let i=0;i<20;i++)assert.equal((await login('wrong-'+i,'192.0.2.1')).status,401);
+ assert.equal((await login('test-only-password','192.0.2.2')).status,200,'address B signs in');
+ assert.equal((await login('test-only-password','192.0.2.1')).status,429,'address A is refused');
+ // No address at all: each request gets its own random key, never one shared lock.
+ const bare=password=>worker.fetch(new Request('https://example.test/central/api/login',{method:'POST',headers:{origin:'https://dolphincentrifuge.com','content-type':'application/json'},body:JSON.stringify({password})}),env);
+ for(let i=0;i<25;i++)await bare('wrong');assert.equal((await bare('test-only-password')).status,200);
+ for(let i=0;i<6000;i++)await queue.fetch(new Request('https://internal/login-attempt',{method:'POST',body:JSON.stringify({key:'k'+i,ok:false})}));
+ assert.equal(queue.failures.size,5000,'the failure memory is capped at 5,000 addresses');assert.equal(queue.failures.has('k0'),false,'the oldest went first');
+});

@@ -129,3 +129,31 @@ test('the meter also stops once Central has written its daily share of rows',asy
  const db=meteredD1(fake,meter);await db.prepare('INSERT').run();
  await assert.rejects(db.prepare('SELECT 1').all(),/CENTRAL_DAILY_LIMIT/);assert.equal(calls,1);
 });
+// Round 4 (C1): the daily question ceiling.
+test('question N+1 of the UTC day is refused with one plain line and no model call; the next UTC day opens again',async()=>{
+ const {DAILY_QUESTIONS,QUESTIONS_MESSAGE,questionsKey}=await import('../workers/central/meter.mjs');
+ const {sql,db}=database(),storage=new Storage();let reads=0,calls=0;
+ const counted={prepare:q=>{reads++;return db.prepare(q);}};
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:counted,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
+ const original=globalThis.fetch;globalThis.fetch=async()=>{calls++;throw new Error('no model call expected');};
+ try{
+  assert.equal(QUESTIONS_MESSAGE,`Central has answered its ${DAILY_QUESTIONS} questions for today. It opens again at 7 PM Eastern (midnight UTC).`);
+  assert.equal((await rpc('ask',{sid:'s',question:'diesel water',context:'',history:[]})).status,202);
+  assert.equal((await storage.get(questionsKey())).count,1,'an accepted question is counted');
+  await storage.put(questionsKey(),{count:DAILY_QUESTIONS,expiresAt:Date.now()+86400000});
+  const jobs=(await storage.list({prefix:'job:'})).size;
+  const refused=await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]});
+  assert.equal(refused.status,429);assert.deepEqual(await refused.json(),{error:QUESTIONS_MESSAGE,limit:true});
+  assert.equal((await storage.list({prefix:'job:'})).size,jobs,'no job');assert.equal(reads,0,'no D1 query');assert.equal(calls,0,'no model call');
+  // Library-mode questions count against the same ceiling.
+  assert.equal((await rpc('ask',{sid:'u',question:'q',context:'',history:[],mode:'library'})).status,429);
+  // The next UTC day starts a fresh key; the old day's record expires and does not keep the alarm running.
+  const RealDate=Date,tomorrow=RealDate.now()+86400000;
+  globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[tomorrow]));}static now(){return tomorrow;}};
+  try{assert.equal((await rpc('ask',{sid:'v',question:'diesel water',context:'',history:[]})).status,202);}finally{globalThis.Date=RealDate;}
+  assert.ok((await storage.get(questionsKey(tomorrow))).count===1);
+  for(const k of (await storage.list({prefix:'job:'})).keys())await storage.delete(k);
+  assert.equal(await queue.clean(tomorrow+3*86400000),0,'question counters alone do not keep the alarm running');
+  assert.equal((await storage.list({prefix:'questions:'})).size,0,'old days are pruned');
+ }finally{globalThis.fetch=original;sql.close();}
+});

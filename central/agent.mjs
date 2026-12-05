@@ -56,8 +56,9 @@ server.listen(port,'127.0.0.1',()=>log('Central started on local port '+port));
 async function poll(){
  if(polling||!schedule.due())return;polling=true;
  try{
-  const mode=await rpc('claim',{busy:true});lastSeen=Date.now();cloudMode=mode.hosting==='cloud';if(cloudMode){schedule.succeeded(true);return;}
-  await knowledge.load();const response=await rpc('claim',{busy,knowledge:{websitePages:knowledge.info.websitePages,conversations:knowledge.info.conversations,loadedAt:knowledge.info.loadedAt}});lastSeen=Date.now();schedule.succeeded(false);
+  // One claim per poll (round 4); the knowledge summary is loaded only while the last answer said local mode.
+  if(!cloudMode)await knowledge.load();
+  const response=await rpc('claim',{busy:busy||cloudMode,...(cloudMode?{}:{knowledge:{websitePages:knowledge.info.websitePages,conversations:knowledge.info.conversations,loadedAt:knowledge.info.loadedAt}})});lastSeen=Date.now();cloudMode=response.hosting==='cloud';schedule.succeeded(cloudMode,busy||!!response.job);if(cloudMode)return;
   if(response.job&&!busy){busy=true;const job=response.job;log('Answer started '+job.id);
    (async()=>{try{const result=await answerQuestion(job,{knowledge,onProgress:stage=>rpc('progress',{id:job.id,lease:job.lease,stage})});await rpc('complete',{id:job.id,lease:job.lease,result});await log('Answer completed '+job.id);}catch{await rpc('complete',{id:job.id,lease:job.lease,error:'Central could not finish this answer. Please try again or add more customer context.'}).catch(()=>{});await log('Answer failed '+job.id);}finally{busy=false;}})();
   }

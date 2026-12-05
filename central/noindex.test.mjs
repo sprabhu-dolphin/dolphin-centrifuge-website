@@ -18,7 +18,7 @@ test('the built sitemap omits registered pages and Central retains HTML and stat
 test('Central API success, rejected auth, and upstream failure all carry noindex and no-store',async()=>{
  for(const status of [200,401,503]){
   const CENTRAL={fetch:async()=>{if(status===503)throw new Error('offline');return new Response('{}',{status});}};
-  const response=await onRequest({request:new Request('https://dolphincentrifuge.com/central/api/health',{headers:{cookie:'central_session=x'}}),env:{CENTRAL}});
+  const response=await onRequest({request:new Request('https://dolphincentrifuge.com/central/api/health',{headers:{cookie:'central_session=eyJzaWQiOiJ0ZXN0IiwiZXhwIjoxfQ.'+'a'.repeat(43)}}),env:{CENTRAL}});
   assert.equal(response.status,status);assert.equal(response.headers.get('x-robots-tag'),'noindex, nofollow');assert.equal(response.headers.get('cache-control'),'no-store');
  }
  const unsigned=await onRequest({request:new Request('https://dolphincentrifuge.com/central/api/health'),env:{}});
