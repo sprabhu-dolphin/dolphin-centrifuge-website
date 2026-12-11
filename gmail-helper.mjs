@@ -18,6 +18,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createTrackerClient, trackDraft } from './tracker-client.mjs';
 
 const appDataDir = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
 const gcloudDir = path.join(appDataDir, 'gcloud');
@@ -28,9 +29,10 @@ const saKeyPath = path.join(gcloudDir, 'dolphin-gmail-sa-key.json');
 const helperScopes = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.settings.basic',
 ].join(' ');
 
-const WRITE_COMMANDS = new Set(['create-draft', 'update-draft', 'create-label', 'label']);
+const WRITE_COMMANDS = new Set(['create-draft', 'update-draft', 'create-label', 'label', 'trash-thread', 'create-filter']);
 
 // Least-privilege scope per command for service-account (domain-wide delegation) access.
 const COMMAND_SCOPES = {
@@ -43,6 +45,9 @@ const COMMAND_SCOPES = {
   labels: 'https://www.googleapis.com/auth/gmail.readonly',
   'create-label': 'https://www.googleapis.com/auth/gmail.modify',
   label: 'https://www.googleapis.com/auth/gmail.modify',
+  'trash-thread': 'https://www.googleapis.com/auth/gmail.modify',
+  'list-filters': 'https://www.googleapis.com/auth/gmail.settings.basic',
+  'create-filter': 'https://www.googleapis.com/auth/gmail.settings.basic',
   'create-draft': 'https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.readonly',
   'update-draft': 'https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.readonly',
 };
@@ -50,6 +55,33 @@ const ACCESS_TOKEN_EARLY_EXPIRY_MS = 60_000;
 const DEFAULT_ACCESS_TOKEN_LIFETIME_MS = 60 * 60_000;
 const SEARCH_HYDRATION_CONCURRENCY = 6;
 const accessTokenCache = new Map();
+
+// Every HTTP call to Google gets 30 seconds. A call that hangs is aborted and asked once more, and so is
+// a 5xx or a dropped connection, so one stuck request can never silently eat the caller's whole budget
+// (the Reply Desk gives each helper run 60 seconds). A call that creates something (a draft) is never
+// retried: the first try may have landed even though its answer did not.
+const FETCH_TIMEOUT_MS = 30_000;
+async function fetchTimed(url, init = {}, { retry = true } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { ...init, signal: ctl.signal });
+      // The body is read inside the same 30 seconds, so a response that stalls mid-body is caught too.
+      const body = await res.arrayBuffer();
+      if (res.status >= 500 && retry && attempt === 1) { await new Promise((r) => setTimeout(r, 1000)); continue; }
+      return new Response([204, 205, 304].includes(res.status) ? null : body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    } catch (e) {
+      const timedOut = ctl.signal.aborted;
+      if (retry && attempt === 1 && (timedOut || e instanceof TypeError)) continue;
+      const where = String(url).split('?')[0];
+      if (timedOut) throw new Error(`Google did not answer within ${FETCH_TIMEOUT_MS / 1000} seconds${retry ? ', twice' : ''}: ${where}`);
+      throw new Error(`${e.message} (${where})`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
 
 async function mapBoundedOrdered(items, concurrency, mapper) {
   const results = new Array(items.length); let next = 0;
@@ -125,31 +157,43 @@ Usage:
   node gmail-helper.mjs labels [--mailbox EMAIL] [--json]
   node gmail-helper.mjs create-label --name "LabelName" [--mailbox EMAIL] [--json]
   node gmail-helper.mjs label --id MESSAGE_ID [--add "LabelName"] [--remove "LabelName"] [--mailbox EMAIL]
+  node gmail-helper.mjs trash-thread --id THREAD_ID [--mailbox EMAIL]
+  node gmail-helper.mjs list-filters [--mailbox EMAIL] [--json]
+  node gmail-helper.mjs create-filter [--from "a,b"] [--to X] [--subject "..."] [--query "..."]
+        --add-label "Label/Name" [--skip-inbox] [--never-spam] [--mailbox EMAIL] [--json]
   node gmail-helper.mjs create-draft --to EMAIL --subject "..." (--body "text" | --body-file FILE)
         [--cc EMAIL] [--html] [--attach FILE ...] [--attach-name NAME ...]
         [--inline-attach FILE ...] [--inline-name NAME ...] [--inline-cid CID ...]
         [--verified-safe-newer-message-id MSG_ID ...]
         [--reply-to-message-id MSG_ID] [--force-anchor] [--standalone] [--mailbox EMAIL]
+        [--track [--tracker-previous-guid GUID]]
   node gmail-helper.mjs update-draft --draft-id DRAFT_ID --to EMAIL --subject "..."
         (--body "text" | --body-file FILE) [same attachment and reply options as create-draft]
+        [--message-id MESSAGE_ID instead of --draft-id] [--json]
   node gmail-helper.mjs self-test
 
 Access modes:
   - Default (no --mailbox): Sanjay's own mailbox via OAuth refresh tokens.
       helper (read/write): ${helperTokenPath}
       readonly (fallback): ${readonlyTokenPath}
-    Write commands (create-draft, update-draft, create-label, label) REQUIRE the helper token; run auth once
+    Write commands (create-draft, update-draft, create-label, label, trash-thread, create-filter) REQUIRE the helper token; run auth once
     (one browser consent click). Scopes: ${helperScopes}
   - --mailbox EMAIL: ANY dolphincentrifuge.com mailbox (jkraft@, devans@, sprabhu@, ...)
     via the domain-wide-delegated service account. Requires:
       key file: ${saKeyPath}
       one-time Admin console grant (Security > API Controls > Domain-wide delegation).
-    Uses least-privilege scopes per command (readonly for reads, modify/compose for writes).
+    Uses least-privilege scopes per command (readonly for reads, modify/compose for writes,
+    gmail.settings.basic for list-filters/create-filter).
 
 Notes:
   - There is intentionally NO send command. Drafts only.
+  - trash-thread moves a whole thread to Gmail Trash, where Gmail keeps it for 30 days.
+    It is a recoverable move, not a delete: there is no permanent-delete command either.
   - A reply anchor must be the newest real message. --force-anchor is an explicit logged override.
   - Anchorless drafts check for recent correspondent activity; --standalone asserts a deliberate clean email.
+  - --track registers the draft with the Dolphin Email Tracker (tracker-client.mjs): a view pixel under the
+    signature and tracked links in the new text. Token: ${path.join(gcloudDir, 'dolphin-email-tracker.json')}.
+    A tracker failure never stops the draft; it prints one "Tracker:" line and the draft goes out untracked.
   - This script never stores secrets in the repo and never prints token values.`);
 }
 
@@ -237,7 +281,7 @@ async function exchangeCodeForToken({ client, code, redirectUri }) {
     grant_type: 'authorization_code',
     redirect_uri: redirectUri,
   });
-  const response = await fetch(client.tokenUri, {
+  const response = await fetchTimed(client.tokenUri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: params,
@@ -371,6 +415,16 @@ async function getServiceAccountAccessToken(args, command) {
     throw new Error(`--mailbox must be a dolphincentrifuge.com address, got: ${mailbox}`);
   }
   const scope = COMMAND_SCOPES[command] || COMMAND_SCOPES.profile;
+  // Each helper run is its own process, so without this a thread of twelve reads asks Google for
+  // twelve tokens at once and Google sometimes refuses one. The token lives on disk for its hour.
+  const diskCachePath = path.join(gcloudDir, 'dolphin-gmail-sa-token-cache.json');
+  const diskKey = `${mailbox} ${scope}`;
+  let diskCache = {};
+  try { diskCache = JSON.parse(await fs.readFile(diskCachePath, 'utf8')); } catch {}
+  const cached = diskCache[diskKey];
+  if (cached && Number(cached.expiresAt) - 120000 > Date.now() && cached.accessToken) {
+    return { accessToken: cached.accessToken, expiresAt: Number(cached.expiresAt) };
+  }
   const tokenUri = key.token_uri || 'https://oauth2.googleapis.com/token';
   const assertion = buildServiceAccountJwt({
     saEmail: key.client_email,
@@ -379,7 +433,7 @@ async function getServiceAccountAccessToken(args, command) {
     scope,
     tokenUri,
   });
-  const res = await fetch(tokenUri, {
+  const res = await fetchTimed(tokenUri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
@@ -391,11 +445,16 @@ async function getServiceAccountAccessToken(args, command) {
       : '';
     throw new Error(`Service account token failed for ${mailbox}: ${JSON.stringify(json)}${hint}`);
   }
-  return {
+  const record = {
     accessToken: json.access_token,
     expiresAt: Date.now() +
       (Number(json.expires_in) || DEFAULT_ACCESS_TOKEN_LIFETIME_MS / 1000) * 1000,
   };
+  try {
+    diskCache[diskKey] = record;
+    await fs.writeFile(diskCachePath, JSON.stringify(diskCache), { mode: 0o600 });
+  } catch {}
+  return record;
 }
 
 async function getAccessToken(args, command) {
@@ -411,7 +470,7 @@ async function getAccessToken(args, command) {
     refresh_token: token.refresh_token,
     grant_type: 'refresh_token',
   });
-  const res = await fetch(token.token_uri || client.tokenUri, {
+  const res = await fetchTimed(token.token_uri || client.tokenUri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -428,7 +487,10 @@ async function getAccessToken(args, command) {
 async function gmailFetch(args, command, url, init = {}) {
   const accessToken = await commandAccessToken(args, command);
   const headers = { Authorization: `Bearer ${accessToken}`, ...(init.headers || {}) };
-  const res = await fetch(url, { ...init, headers });
+  // Reads, label changes and trash are safe to repeat; creating a draft is not.
+  const method = String(init.method || 'GET').toUpperCase();
+  const retry = method === 'GET' || /\/(modify|trash|untrash)$/.test(String(url).split('?')[0]);
+  const res = await fetchTimed(url, { ...init, headers }, { retry });
   const text = await res.text();
   let json;
   try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
@@ -780,6 +842,75 @@ async function label(args) {
   console.log(`Labels updated on ${json.id}: now [${(json.labelIds || []).join(', ')}]`);
 }
 
+function filterSummary(f) {
+  const c = f.criteria || {};
+  const a = f.action || {};
+  return { id: f.id, criteria: c, addLabelIds: a.addLabelIds || [], removeLabelIds: a.removeLabelIds || [] };
+}
+
+async function listFilters(args) {
+  const json = await gmailFetch(args, 'list-filters', 'https://gmail.googleapis.com/gmail/v1/users/me/settings/filters');
+  const filters = (json.filter || []).map(filterSummary);
+  if (args.json) { console.log(JSON.stringify(filters, null, 2)); return; }
+  if (!filters.length) { console.log('No filters.'); return; }
+  for (const f of filters) {
+    console.log(`${f.id} | ${JSON.stringify(f.criteria)} | add [${f.addLabelIds.join(', ')}] remove [${f.removeLabelIds.join(', ')}]`);
+  }
+}
+
+// Gmail filters only label, skip the inbox, or keep out of spam here. There is no forward action.
+async function createFilter(args) {
+  if (!args['add-label'] || args['add-label'] === true) throw new Error('create-filter requires --add-label "Label/Name"');
+  const criteria = {};
+  if (args.from && args.from !== true) {
+    criteria.from = String(args.from).split(',').map((v) => v.trim()).filter(Boolean).join(' OR ');
+  }
+  if (args.to && args.to !== true) criteria.to = String(args.to);
+  if (args.subject && args.subject !== true) criteria.subject = String(args.subject);
+  if (args.query && args.query !== true) criteria.query = String(args.query);
+  if (!Object.keys(criteria).length) throw new Error('create-filter requires --from, --to, --subject or --query');
+  const labels = await gmailFetch(args, 'labels', 'https://gmail.googleapis.com/gmail/v1/users/me/labels');
+  const wanted = String(args['add-label']);
+  const match = (labels.labels || []).find((l) => l.name.toLowerCase() === wanted.toLowerCase() || l.id === wanted);
+  if (!match) throw new Error(`Label not found: ${wanted}`);
+  const action = { addLabelIds: [match.id] };
+  if (flagEnabled(args['skip-inbox'])) action.removeLabelIds = ['INBOX'];
+  if (flagEnabled(args['never-spam'])) action.removeLabelIds = [...(action.removeLabelIds || []), 'SPAM'];
+  const created = await gmailFetch(args, 'create-filter',
+    'https://gmail.googleapis.com/gmail/v1/users/me/settings/filters', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ criteria, action }),
+    });
+  const result = filterSummary(created);
+  if (args.json) { console.log(JSON.stringify(result, null, 2)); return; }
+  console.log(`Filter created: ${result.id} | ${JSON.stringify(result.criteria)} | add [${result.addLabelIds.join(', ')}] remove [${result.removeLabelIds.join(', ')}]`);
+}
+
+// Move an entire thread to Gmail's Trash. Gmail keeps a trashed thread for 30
+// days and untrash restores it, so this is a recoverable move rather than a
+// delete - and, like everything else here, it never sends anything.
+async function trashThread(args) {
+  if (!args.id) throw new Error('trash-thread requires --id THREAD_ID');
+  const threadId = String(args.id);
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(threadId)) {
+    throw new Error('trash-thread requires a plain Gmail thread id');
+  }
+  const json = await gmailFetch(args, 'trash-thread',
+    `https://gmail.googleapis.com/gmail/v1/users/me/threads/${threadId}/trash`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  const messages = json.messages || [];
+  const labelIds = [...new Set(messages.flatMap((m) => m.labelIds || []))];
+  if (args.json) {
+    console.log(JSON.stringify({ id: json.id, messages: messages.length, labelIds }, null, 2));
+    return;
+  }
+  console.log(`Thread trashed: ${json.id}, messages: ${messages.length}, now [${labelIds.join(', ')}]`);
+}
+
 // Convert plain text to safe HTML so drafts always open in Gmail's
 // rich-text composer. A text/plain draft locks the composer into
 // plain-text mode: the saved signature loses its links and the rich
@@ -1000,7 +1131,20 @@ async function readThreadMetadata(args, command, threadId) {
 
 async function createDraft(args) {
   const command = args._[0] === 'update-draft' ? 'update-draft' : 'create-draft';
-  if (command === 'update-draft' && !args['draft-id']) throw new Error('update-draft requires --draft-id');
+  if (command === 'update-draft' && !args['draft-id']) {
+    if (!args['message-id']) throw new Error('update-draft requires --draft-id or --message-id');
+    let pageToken = '';
+    do {
+      const url = new URL('https://gmail.googleapis.com/gmail/v1/users/me/drafts');
+      url.searchParams.set('maxResults', '100');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      const list = await gmailFetch(args, command, url);
+      const draft = (list.drafts || []).find(item => item.message?.id === String(args['message-id']));
+      if (draft) { args['draft-id'] = draft.id; break; }
+      pageToken = String(list.nextPageToken || '');
+    } while (pageToken);
+    if (!args['draft-id']) throw new Error('The requested message is no longer a Gmail draft.');
+  }
   if (!args.to) throw new Error('create-draft requires --to');
   if (!args.subject) throw new Error('create-draft requires --subject');
   let body = args.body;
@@ -1144,12 +1288,30 @@ async function createDraft(args) {
     threadId = threadId || original.threadId;
   }
 
+  // Tracking (the Reply Desk passes --track for Dan's drafts). Fails open: the draft is made either way.
+  let mailBody = String(body);
+  let draftIsHtml = Boolean(args.html);
+  let tracker = null;
+  let tracked = null;
+  if (flagEnabled(args.track)) {
+    tracker = createTrackerClient();
+    tracked = await trackDraft({
+      client: tracker,
+      html: args.html ? mailBody : plainTextToHtml(mailBody),
+      sender: String(args.mailbox || 'sprabhu@dolphincentrifuge.com').toLowerCase(),
+      recipients: [...new Set([args.to, args.cc].filter(Boolean).join(',').match(/[^\s<>,;"']+@[^\s<>,;"']+/g) || [])],
+      subject: String(args.subject),
+      gmailDraftId: command === 'update-draft' ? String(args['draft-id']) : undefined,
+    });
+    if (tracked.guid) { mailBody = tracked.html; draftIsHtml = true; }
+  }
+
   const mime = buildMime({
     to: String(args.to),
     cc: args.cc ? String(args.cc) : '',
     subject: String(args.subject),
-    body: String(body),
-    html: Boolean(args.html),
+    body: mailBody,
+    html: draftIsHtml,
     inReplyTo,
     references,
     attachments,
@@ -1167,8 +1329,16 @@ async function createDraft(args) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(draftBody),
     });
-  console.log(`Draft ${command === 'update-draft' ? 'updated' : 'created'} (NOT sent). Draft id: ${json.id}, message id: ${json.message?.id}`);
+  if (args.json) console.log(JSON.stringify({ action: command === 'update-draft' ? 'draft-updated' : 'draft-created', id: json.id, message: json.message }));
+  else console.log(`Draft ${command === 'update-draft' ? 'updated' : 'created'} (NOT sent). Draft id: ${json.id}, message id: ${json.message?.id}`);
   if (forceAnchorUsed) console.log('Placement override used: --force-anchor');
+  if (tracked?.guid) {
+    await tracker.patchMessage(tracked.guid, { status: 'draft', ...(json.message?.threadId ? { gmailThreadId: json.message.threadId } : {}) });
+    console.log(`Tracker: guid ${tracked.guid}, ${tracked.links} tracked link(s)`);
+  }
+  // An updated draft replaces the old body, so the old tracked message is cancelled.
+  const previousGuid = String(args['tracker-previous-guid'] || '').trim();
+  if (tracker && previousGuid && previousGuid !== tracked?.guid) await tracker.patchMessage(previousGuid, { status: 'cancelled' });
   if (attachments.length || inlineAttachments.length) {
     const allFiles = [...attachments, ...inlineAttachments];
     console.log(`Attachments: ${allFiles.length} | ${allFiles.map(item => item.filename).join(' | ')}`);
@@ -1380,11 +1550,13 @@ async function selfTest() {
     WRITE_COMMANDS.has('create-draft')
       && WRITE_COMMANDS.has('create-label')
       && WRITE_COMMANDS.has('label')
+      && WRITE_COMMANDS.has('trash-thread')
       && !WRITE_COMMANDS.has('search'),
   );
   check('scope map reads are readonly', COMMAND_SCOPES.search === 'https://www.googleapis.com/auth/gmail.readonly');
   check('scope map create-label is modify', COMMAND_SCOPES['create-label'].includes('gmail.modify'));
   check('scope map label is modify', COMMAND_SCOPES.label.includes('gmail.modify'));
+  check('scope map trash-thread is modify', COMMAND_SCOPES['trash-thread'].includes('gmail.modify'));
   check('scope map draft is compose', COMMAND_SCOPES['create-draft'].includes('gmail.compose'));
 
   const singleFlightCache = new Map();
@@ -1494,6 +1666,9 @@ async function main() {
   if (command === 'labels') return listLabels(args);
   if (command === 'create-label') return createLabel(args);
   if (command === 'label') return label(args);
+  if (command === 'trash-thread') return trashThread(args);
+  if (command === 'list-filters') return listFilters(args);
+  if (command === 'create-filter') return createFilter(args);
   if (command === 'create-draft') return createDraft(args);
   if (command === 'update-draft') return createDraft(args);
   if (command === 'self-test') return selfTest();
