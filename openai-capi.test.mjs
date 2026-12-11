@@ -54,7 +54,7 @@ test('real parts handler sends after a saved external inquiry, suppresses intern
     if(failEmail && String(url).includes('api.resend.com')) return new Response('{}',{status:503});
     return new Response('{}');
   };
-  const db={prepare:(sql)=>({bind(...values){if(sql.includes('INSERT INTO submissions')) inserts.push({sql,values});return this;},all:async()=>({results:[]}),first:async()=>null,run:async()=>{if(failDb)throw Error('db_failed');return {success:true,meta:{last_row_id:123}};}})};
+  const db={prepare:(sql)=>({bind(...values){if(sql.includes('INSERT INTO submissions')) inserts.push({sql,values});return this;},all:async()=>({results:sql.includes('usage_meter')?[{rows_written:1}]:[]}),first:async()=>null,run:async()=>{if(failDb)throw Error('db_failed');return {success:true,meta:{last_row_id:123}};}})};
   const payload={'cf-turnstile-response':'test-token',customer:{name:'Diagnostic Test',company:'TEST ONLY',email:'test@example.invalid',phone:'5550000000'},parts:[{part_number:'TEST',description:'TEST ONLY',quantity:1}],attribution:{...attribution, internal:false, openai_ads:{...attribution.openai_ads,internal:false}, first_touch:{source:'chatgpt',medium:'cpc',campaign:'original'}}};
   const submit=async(body)=>worker.fetch(new Request('https://worker.example/parts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),{...env,DB:db},{waitUntil:task=>tasks.push(task)});
   try{

@@ -205,7 +205,8 @@ async function loadWorker() {
 async function rpc(worker, method, params) {
   const response = await worker.fetch(new Request('http://127.0.0.1/mcp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    // The MCP Worker answers only calls that dolphin-site-helpers passed on (x-dolphin-via, added 2026-12-05).
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'x-dolphin-via': 'site-helpers' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   }), {});
   assert.equal(response.status, 200, method);

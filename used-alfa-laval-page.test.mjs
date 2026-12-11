@@ -102,7 +102,8 @@ test('the existing contact Worker accepts both payloads and stores the agent mar
       return {
         bind(...values) {
           return {
-            all: async () => ({ results: [] }),
+            // The daily form cap (form-guard.js) counts through usage_meter ... RETURNING; one row back means a slot was granted.
+            all: async () => ({ results: /usage_meter/.test(sql) ? [{ rows_written: 1 }] : [] }),
             first: async () => null,
             run: async () => { if (/INSERT INTO submissions/.test(sql)) inserts.push({ sql, values }); return { meta: {} }; },
           };
