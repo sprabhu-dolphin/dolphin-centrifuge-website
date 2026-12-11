@@ -46,18 +46,13 @@ const {
 } = Astro.props;
 
 const brandSuffix = ' | Dolphin Centrifuge';
-const rawFullTitle = title === 'Home'
+const fullTitle = title === 'Home'
   ? 'Alfa Laval Centrifuge Systems - from Dolphin Centrifuge'
   : disableTitleSuffix
     ? title
     : title.includes('Dolphin Centrifuge')
       ? title
       : `${title}${brandSuffix}`;
-// Google cuts titles near 60 characters. When the brand suffix pushes a title past that,
-// drop the suffix so the page's own words (model names, key terms) are what shows.
-const fullTitle = rawFullTitle.length > 60 && rawFullTitle.endsWith(brandSuffix)
-  ? rawFullTitle.slice(0, -brandSuffix.length)
-  : rawFullTitle;
 
 const siteUrl = 'https://dolphincentrifuge.com';
 // Browser-issued origin-trial tokens are public, origin-bound activation values.
@@ -999,8 +994,7 @@ const breadcrumbJsonLd = breadcrumbs.length > 0 ? {
     ...breadcrumbs.map((crumb, i) => ({
       "@type": "ListItem",
       "position": i + 2,
-      // The last crumb repeats the page title; keep it equal to the <title> actually served.
-      "name": crumb.label === rawFullTitle ? fullTitle : crumb.label,
+      "name": crumb.label,
       "item": getBreadcrumbItemUrl(crumb, i, breadcrumbs.length) || canonical,
     })),
   ],
