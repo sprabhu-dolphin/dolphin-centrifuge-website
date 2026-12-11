@@ -999,7 +999,8 @@ const breadcrumbJsonLd = breadcrumbs.length > 0 ? {
     ...breadcrumbs.map((crumb, i) => ({
       "@type": "ListItem",
       "position": i + 2,
-      "name": crumb.label,
+      // The last crumb repeats the page title; keep it equal to the <title> actually served.
+      "name": crumb.label === rawFullTitle ? fullTitle : crumb.label,
       "item": getBreadcrumbItemUrl(crumb, i, breadcrumbs.length) || canonical,
     })),
   ],
