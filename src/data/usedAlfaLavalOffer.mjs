@@ -4,7 +4,7 @@
 //
 // Every statement here is already published elsewhere on the site; `sources`
 // names the page. Do not add inventory counts per model, warranty terms or
-// certifications that are not published. Starting-price anchors are published (owner ruling 2026-11-27). Model names and pages come from
+// certifications that are not published. No prices are published (owner ruling 2026-12-12). Model names and pages come from
 // the technical catalog, never retyped.
 import { technicalCatalog } from './agentCatalog.mjs';
 
@@ -113,7 +113,7 @@ export const usedOffer = {
     telephone: '+1-248-522-2573',
     email: 'sales@dolphincentrifuge.com',
     address: '24248 Gibson Dr, Warren, MI 48089, USA',
-    established: 2002,
+    established: 1982,
     independence: 'Independent remanufacturer of Alfa Laval centrifuges. Not affiliated with Alfa Laval and not an authorized Alfa Laval distributor.',
     sources: [`${SITE}/about-dolphin-centrifuge/`, CONTACT],
   },
@@ -151,13 +151,7 @@ export const usedOffer = {
     'Bare centrifuge',
   ],
   priceGuidance: {
-    basis: 'Quoted per unit and application. Exact prices are not published.',
-    anchors: [
-      { item: 'Smallest manual-clean skid (Alfa Laval MAB 103, Dolphin DMB-004), with controls and pumps', from: 'starts around the mid $30Ks', source: `${SITE}/diesel-centrifuge/` },
-      { item: 'Complete plug-and-play self-cleaning module', from: 'starts in the low $40Ks, EXW Warren MI', source: `${SITE}/waste-oil-centrifuge/` },
-      { item: 'Standalone reconditioned decanter (with a loose control panel)', from: 'starts in the mid to upper $40Ks, EXW Warren MI', source: `${SITE}/used-alfa-laval-centrifuges-for-sale/` },
-      { item: 'System with full stainless steel wetted parts', from: 'starts around the mid $60Ks, EXW Warren MI', source: `${SITE}/wastewater-centrifuge/` },
-    ],
+    basis: 'Quoted per unit and application.',
   },
   services: {
     sampleTesting: `${SITE}/industrial-centrifuge-sample-testing/`,

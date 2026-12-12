@@ -185,7 +185,7 @@ export const dolphinOrganizationJsonLd = {
   description: ORG_POSITIONING,
   slogan: ORG_POSITIONING,
   disambiguatingDescription: ORG_NON_AFFILIATION,
-  foundingDate: '2002',
+  foundingDate: '1982',
   telephone: '+1-248-522-2573',
   email: 'sales@dolphincentrifuge.com',
   address: {

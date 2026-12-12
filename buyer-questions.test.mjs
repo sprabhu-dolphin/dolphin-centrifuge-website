@@ -161,7 +161,7 @@ test('the agent tool returns his sentences unchanged, finds each question by its
     }
   }
   assert.equal(getBuyerAnswers(record, { question: '230 volts' }).data.answers[0].question, 'Can I run an industrial centrifuge on 230 volts, or do I need 460 or 480 volts?');
-  assert.match(getBuyerAnswers(record, { question: 'how much does an industrial centrifuge cost' }).data.answers[0].answer, /^Disc stack centrifuges are typically supplied as complete plug-and-play modules\. A complete self-cleaning module starts in the low \$40Ks, EXW Warren MI\. Decanters are often supplied as a standalone reconditioned decanter with a loose control panel\. That starts in the mid to upper \$40Ks, EXW Warren MI\. A complete decanter skid module is much more expensive\.$/);
+  assert.match(getBuyerAnswers(record, { question: 'how much does an industrial centrifuge cost' }).data.answers[0].answer, /^Pricing is quoted per application\. Disc stack centrifuges are typically supplied as complete plug-and-play modules\. Decanters are often supplied as a standalone reconditioned decanter with a loose control panel\. A complete decanter skid module is much more expensive\.$/);
   const index = getBuyerAnswers(record, {});
   assert.equal(index.data.pages.length, 7);
   longest = Math.max(longest, JSON.stringify(index).length);

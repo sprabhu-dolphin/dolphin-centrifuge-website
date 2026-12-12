@@ -15,7 +15,7 @@ export const buyerQuestionPages = [
         "blocks": [
           {
             "type": "p",
-            "text": "Disc stack centrifuges are typically supplied as complete plug-and-play modules. A complete self-cleaning module starts in the low $40Ks, EXW Warren MI. Decanters are often supplied as a standalone reconditioned decanter with a loose control panel. That starts in the mid to upper $40Ks, EXW Warren MI. A complete decanter skid module is much more expensive."
+            "text": "Pricing is quoted per application. Disc stack centrifuges are typically supplied as complete plug-and-play modules. Decanters are often supplied as a standalone reconditioned decanter with a loose control panel. A complete decanter skid module is much more expensive."
           }
         ]
       },
