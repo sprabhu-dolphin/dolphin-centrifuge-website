@@ -13,6 +13,10 @@ interface Props {
   imageAlt?: string;
   imageWidth?: number;
   imageHeight?: number;
+  /* Which part of a wide static picture stays in view when the hero crops it.
+     'right' keeps a machine that sits on the right of a banner render in frame
+     on narrower screens and in the phone strip. Default 'center'. */
+  imagePosition?: 'center' | 'right';
   /* Slider mode */
   initialImage?: { src: string; alt: string };
   sliderImages?: Array<{ src: string; alt: string }>;
@@ -34,6 +38,7 @@ const {
   imageAlt,
   imageWidth,
   imageHeight,
+  imagePosition = 'center',
   initialImage,
   sliderImages,
   ctaLabel,
@@ -45,6 +50,7 @@ const {
   categoryLabel,
 } = Astro.props;
 
+const objectPos = imagePosition === 'right' ? 'object-right' : 'object-center';
 const isSlider = !!(initialImage && sliderImages?.length);
 const isFrost = overlay === 'frost';
 
@@ -114,8 +120,8 @@ const heightClass = compact
       src={imageSrc}
       alt={imageAlt}
       class={stackOnPhone
-        ? 'relative w-full aspect-[2/1] sm:aspect-[5/2] object-cover object-center md:absolute md:inset-0 md:aspect-auto md:h-full'
-        : 'absolute inset-0 w-full h-full object-cover object-center'}
+        ? `relative w-full aspect-[2/1] sm:aspect-[5/2] object-cover ${objectPos} md:absolute md:inset-0 md:aspect-auto md:h-full`
+        : `absolute inset-0 w-full h-full object-cover ${objectPos}`}
       loading="eager"
       fetchpriority="high"
       decoding="async"

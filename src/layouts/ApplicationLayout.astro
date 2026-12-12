@@ -27,6 +27,11 @@ interface Props {
   description?: string;
   heroImage?: string;
   heroImageAlt?: string;
+  /* Intrinsic size of heroImage, written as width/height on the <img>. */
+  heroImageWidth?: number;
+  heroImageHeight?: number;
+  /* See Hero.astro imagePosition. */
+  heroImagePosition?: 'center' | 'right';
   category?: string;
   categoryLabel?: string;
   categoryHref?: string;
@@ -67,6 +72,9 @@ const {
   description,
   heroImage,
   heroImageAlt = '',
+  heroImageWidth,
+  heroImageHeight,
+  heroImagePosition,
   category = 'applications',
   categoryLabel = 'Applications',
   categoryHref,
@@ -127,6 +135,9 @@ const breadcrumbs = [
     description={heroDescription === undefined ? description : heroDescription}
     imageSrc={heroImage}
     imageAlt={heroImageAlt}
+    imageWidth={heroImageWidth}
+    imageHeight={heroImageHeight}
+    imagePosition={heroImagePosition}
     overlay="frost"
     compact={heroCompact}
     ctaLabel={heroCtaLabel}
