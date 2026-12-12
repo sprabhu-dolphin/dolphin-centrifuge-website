@@ -168,7 +168,7 @@ enforced by `scripts/spec-consistency-check.mjs`.
 ## 2026-12-12 rulings (owner Sanjay)
 
 - **No pricing of any kind, anywhere (supersedes the 2026-11-27 starting-prices ruling and the 2026-11-30 service-kit and parts price ruling).** Site, schema, agent data and listings carry no machine, system, skid, decanter, module or parts prices and no price anchors. Pricing is quoted per application.
-- **Company established 1982, not 2002 (supersedes the 2026-11-27 company-age ruling's 2002 year).** Founder experience since 1986 is unchanged.
+- Founding year (1982 in India vs Michigan registration) is under owner review; the site keeps 2002 until he rules.
 
 ## 2026-11-27 rulings (owner, relayed by the Chief of staff; consistency sweep)
 
