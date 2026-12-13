@@ -238,3 +238,5 @@ When Opus (the auditor) runs on a slug, this file drives the `body_score` (weigh
 ## Summary in one sentence
 
 Every word that was in the legacy page should be on the astro page, word for word, and no word that wasn't in the legacy page should be on the astro page (zero AI invention).
+
+Founding line (owner ruling 2026-12-13): "In the centrifuge business since 1982. A Michigan corporation since 2002." Schema foundingDate stays 2002 (matches Michigan LARA, entity 800598567, filed 2002-08-12). Never name the country of the 1982 business. Founder experience "since 1986" is a separate, personal claim and stays.
