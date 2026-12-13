@@ -18,6 +18,7 @@ const MAX_BYTES = 400 * 1024;
 const PAGES = [
   '/used-alfa-laval-centrifuges-for-sale/',
   '/used-vs-remanufactured-alfa-laval-centrifuge/',
+  '/buying-used-alfa-laval-centrifuge-ebay-auction/',
   '/centrifuge-reconditioning-standard/',
   '/alfa-laval-centrifuges/',
   '/alfa-laval-centrifuge/',
