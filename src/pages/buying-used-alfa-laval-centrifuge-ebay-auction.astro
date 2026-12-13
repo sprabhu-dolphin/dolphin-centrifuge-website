@@ -1,6 +1,8 @@
 ---
 // Owner dictation 2026-12-13 (approved by Sanjay the same day). Every sentence is his, cleaned up for
 // grammar only; see /mnt/project-files/dictation/2026-12-13-answers.md. Do not add, trim or reword.
+// The MAB 207 paragraph is from his message of 2026-12-13 (owner): reconditioned MAB 207, turbine lube oil at a power plant,
+// 40-year-old centrifuge totally redone like new by Dolphin. Customer stays unnamed.
 import ApplicationLayout from '../layouts/ApplicationLayout.astro';
 import { PERSON_ID, PERSON_PROFILE_URL } from '../lib/siteSchema';
 
@@ -9,15 +11,48 @@ const pageTitle = 'Buying a Used Alfa Laval Centrifuge on eBay or at Auction: Wh
 const pageDescription = 'Buying something at an auction sight unseen, without inspection, is the biggest pitfall. What we check first, the wear you cannot see in photos, and when to walk away.';
 const img = '/images/buying-used-alfa-laval-centrifuge-ebay-auction';
 
+const imageObject = (file, width, height, caption, extra = {}) => ({
+  '@type': 'ImageObject',
+  contentUrl: `https://dolphincentrifuge.com${img}/${file}`,
+  url: `https://dolphincentrifuge.com${img}/${file}`,
+  width,
+  height,
+  caption,
+  creditText: 'Dolphin Centrifuge',
+  copyrightHolder: { '@id': 'https://dolphincentrifuge.com/#organization' },
+  ...extra,
+});
+
+const images = [
+  imageObject('reconditioned-alfa-laval-centrifuge-skid-dolphin-shop.jpg', 2048, 1536, 'Reconditioned Alfa Laval centrifuge skid in the Dolphin Centrifuge shop, Warren, Michigan.'),
+  imageObject('used-centrifuge-parts-as-received.jpg', 1944, 2592, 'A used centrifuge as it arrived at our shop, laid out for inspection.'),
+  imageObject('failed-spindle-bearing-cage.jpg', 2592, 1944, 'A failed spindle bearing found during teardown in our shop.'),
+  imageObject('reconditioned-mab-207-and-complete-module.jpg', 2916, 1086, 'Left: a reconditioned Alfa Laval MAB 207 on its test stand. Right: the same centrifuge shown on the complete module skid built for it (photo composite; the centrifuge and skid shipped separately).', {
+    description: 'Right half is a photo composite of two real Dolphin shop photos: the reconditioned MAB 207 and the finished module skid. The shop background is softened.',
+  }),
+];
+
+// Facts below come only from src/data (centrifugeSpecs.ts) and the owner's 2026-12-13 message. A Product without a
+// price is turned into a Thing by BaseLayout (no-pricing rule), so this is a Thing on purpose. Full MAB 207 specs
+// are served to agents by the site-wide WebMCP tool get_centrifuge_specifications and the dolphin-mcp server.
+const mab207 = {
+  '@type': 'Thing',
+  name: 'Reconditioned Alfa Laval MAB 207 centrifuge',
+  description: 'Alfa Laval MAB 207 manual-clean (solids-retaining) disc stack centrifuge with a 10 HP motor, about 40 years old, reconditioned like new by Dolphin Centrifuge for turbine lube oil at a power plant.',
+  url: 'https://dolphincentrifuge.com/alfa-laval-mab-centrifuge/',
+  image: images[3].contentUrl,
+};
+
 const jsonLd = [
   {
     '@context': 'https://schema.org',
     '@type': 'BlogPosting',
     headline: pageTitle,
     description: pageDescription,
-    image: `https://dolphincentrifuge.com${img}/reconditioned-alfa-laval-centrifuge-skid-dolphin-shop.jpg`,
+    image: images,
+    inLanguage: 'en-US',
     author: { '@type': 'Person', '@id': PERSON_ID, name: 'Sanjay Prabhu', url: PERSON_PROFILE_URL },
-    publisher: { '@type': 'Organization', name: 'Dolphin Centrifuge', url: 'https://dolphincentrifuge.com' },
+    publisher: { '@type': 'Organization', '@id': 'https://dolphincentrifuge.com/#organization', name: 'Dolphin Centrifuge', url: 'https://dolphincentrifuge.com' },
     datePublished: '2026-12-13',
     dateModified: '2026-12-13',
     mainEntityOfPage: { '@type': 'WebPage', '@id': `${pageUrl}#webpage` },
@@ -26,6 +61,7 @@ const jsonLd = [
       { '@type': 'Brand', name: 'Alfa Laval' },
       { '@type': 'Thing', name: 'Buying a used Alfa Laval centrifuge' },
     ],
+    mentions: [mab207],
   },
   {
     '@context': 'https://schema.org',
@@ -35,6 +71,8 @@ const jsonLd = [
     name: pageTitle,
     description: pageDescription,
     isPartOf: { '@type': 'WebSite', name: 'Dolphin Centrifuge', url: 'https://dolphincentrifuge.com' },
+    primaryImageOfPage: images[0],
+    inLanguage: 'en-US',
     dateModified: '2026-12-13',
   },
 ];
@@ -47,6 +85,7 @@ const toc = [
   { id: 'good-buy-or-walk-away', label: 'Good Buy or Walk Away' },
   { id: 'questions-for-the-seller', label: 'Questions for the Seller' },
   { id: 'why-not-as-is', label: 'Why Not As-Is' },
+  { id: 'mab-207-job', label: 'The MAB 207 in These Photos' },
   { id: 'model-numbers', label: 'Model Numbers' },
 ];
 
@@ -151,6 +190,8 @@ const relatedProducts = [
   <p>The next step: self-cleaning centrifuges and decanters have quite a bit of dependence on the control system. We have had cases where customers bought a machine from us, even a reconditioned machine, but without controls, and a third party put on controls without knowing the logical sequence of the control system. Once again, the centrifuge did not function right. The customer was calling incessantly, claiming that we supplied a bad machine. We figured out in a few minutes that the controls were totally wrong. The logic steps were wrong. That was another tremendous resource drain on us from a time standpoint.</p>
   <p>All these experiences told us that we would rather walk away from an as-is sale and stick to reconditioned complete modules, for the minimum problems for the customer.</p>
 
+  <h2 id="mab-207-job">The reconditioned MAB 207 in these photos</h2>
+  <p>This is a reconditioned <a href="/alfa-laval-mab-centrifuge/">Alfa Laval MAB 207</a> centrifuge. This job was for turbine lube oil at a power plant. It was a 40-year-old centrifuge, which was totally redone like new by us, by Dolphin.</p>
   <figure class="my-6">
     <img src={`${img}/reconditioned-mab-207-and-complete-module.jpg`} alt="A reconditioned Alfa Laval MAB 207 centrifuge on its test stand, and the same centrifuge shown on its complete module skid with heater and control panel" width="2916" height="1086" loading="lazy" decoding="async" class="w-full rounded" />
     <figcaption class="text-sm text-gray-500 text-center mt-2">Left: a reconditioned Alfa Laval MAB 207 on its test stand. Right: the same centrifuge shown on the complete module skid, with heater and controls, built for it (photo composite; the centrifuge and skid shipped separately).</figcaption>
