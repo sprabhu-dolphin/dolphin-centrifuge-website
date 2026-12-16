@@ -1923,6 +1923,15 @@ function leadMonitorRecipients(env) {
   return raw.split(/[;,]/).map((item) => item.trim()).filter(Boolean);
 }
 
+// Every website form email (contact, quote, parts, returning-customer alert) goes only to these people.
+// Owner rule 2026-12-16: Dan and Sanjay only. Not sales@, because that address also copies other staff.
+const FORM_NOTIFY_DEFAULT = 'DEvans@dolphincentrifuge.com, sprabhu@dolphincentrifuge.com';
+
+function formNotifyRecipients(env) {
+  const raw = cleanText((env && env.FORM_NOTIFY_TO) || FORM_NOTIFY_DEFAULT, 1000);
+  return raw.split(/[;,]/).map((item) => item.trim()).filter(Boolean);
+}
+
 function truthyParam(value) {
   return /^(1|true|yes|send)$/i.test(String(value || '').trim());
 }
@@ -4783,7 +4792,7 @@ async function handlePartsSubmit(request, env, ctx) {
       },
       body: JSON.stringify({
         from: 'Dolphin Centrifuge <noreply@dolphincentrifuge.com>',
-        to: ['sales@dolphincentrifuge.com'],
+        to: formNotifyRecipients(env),
         reply_to: email,
         subject: stored ? subject : subject + ' | NOT SAVED TO DASHBOARD',
         html: html,
@@ -5143,7 +5152,7 @@ async function handleFormSubmit(request, env, ctx) {
         },
         body: JSON.stringify({
           from:     `${firstName} ${lastName} <noreply@dolphincentrifuge.com>`,
-          to:       ['sales@dolphincentrifuge.com'],
+          to:       formNotifyRecipients(env),
           reply_to: email,
           subject:  `Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
           html:     emailHtml,
@@ -5216,7 +5225,7 @@ async function handleFormSubmit(request, env, ctx) {
         },
         body: JSON.stringify({
           from:    'Dolphin CRM <noreply@dolphincentrifuge.com>',
-          to:      ['sales@dolphincentrifuge.com'],
+          to:      formNotifyRecipients(env),
           subject: `⚡ Returning Customer — ${firstName} ${lastName} | ${company}`,
           html:    reconnectHtml,
         }),
