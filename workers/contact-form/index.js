@@ -20,12 +20,9 @@ import { gradeLead, runLeadGradeBackfill } from './grading.js';
 import { savedLeadEventId, scheduleOpenAiLead } from './openai-ads.mjs';
 import { chatgptFunnelWindow, loadChatgptFunnel } from './chatgpt-funnel.mjs';
 import { talkrouteCallRaw } from './talkroute.js';
-import {
-  BEACON_ALERT_DAILY_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR, beaconBudgetEmail, beaconRowsUsed,
-  checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveBeaconRows, reserveDailyRows, utcDay,
-} from './beacon-guard.js';
+import { checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, utcDay } from './beacon-guard.js';
 import { checkAllDatabaseSizes } from './size-alarm.js';
-import { takeFormStoreSlot, takeNotSavedEmailSlot, takeMcpCallerSlot, summaryEmail } from './form-guard.js';
+import { takeFormStoreSlot, takeMcpCallerSlot } from './form-guard.js';
 import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT } from './read-meter.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
@@ -165,12 +162,12 @@ export function stripSiteRoutePrefix(request) {
   return new Request(url.toString(), request);
 }
 
-// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the two visitor
-// beacons are ever refused (at the full share); form posts, phone calls, the Talkroute webhook and the daily lead monitor only
-// record their reads and always run.
-// OWNER ORDER 2026-12-16: the dashboard (/admin*) is never refused, never metered, and adds nothing to the share, so it can
-// neither be locked out nor stop page-view recording. Do not add any cap or limit here without the owner's approval.
-const ENFORCED_READ_PATHS = (path) => path === '/track/pageview' || path === '/track/event';
+// This Worker's reads are still counted against its daily share (read-meter.js), but nothing is ever refused for it:
+// OWNER ORDER 2026-12-16: the dashboard (/admin*) is never refused, never metered, and adds nothing to the share.
+// OWNER RULING 2026-12-16: the visitor beacons are never refused for the read share either (page views are always recorded).
+// Form posts, phone calls, the Talkroute webhook and the daily lead monitor were never refused. Do not add any cap or limit here
+// without the owner's approval.
+const ENFORCED_READ_PATHS = () => false;
 
 export async function guardedFetch(request, env, ctx) {
   if (!env.DB) return worker.fetch(request, env, ctx);
@@ -3732,25 +3729,6 @@ function beaconRefused(check) {
   });
 }
 
-// Per-address share, then the shared daily budget (beacon-guard.js reserveBeaconRows). The first shared refusal of a UTC day
-// sends ONE alert email to the owner, also counted against the beacon-alert email cap; it never delays the beacon answer.
-async function takeBeaconBudget(request, env, ctx, rows) {
-  const result = await reserveBeaconRows(env, request, rows);
-  if (!result.ok && result.firstToday) {
-    const alert = (async () => {
-      try {
-        if (!(await reserveDailyRows(env, 'beacon-alert', 1, dailyBudget(env, 'BEACON_ALERT_DAILY', BEACON_ALERT_DAILY_DEFAULT)))) return;
-        const mail = beaconBudgetEmail(env, await beaconRowsUsed(env));
-        await sendLeadMonitorEmail(env, mail.subject, mail.text, mail.html);
-      } catch (err) {
-        console.error('Beacon budget alert email failed:', err && err.message);
-      }
-    })();
-    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(alert); else await alert;
-  }
-  return result;
-}
-
 async function handlePageview(request, env, ctx) {
   const check = await checkBeaconRequest(request, env);
   if (!check.ok) return beaconRefused(check);
@@ -3775,14 +3753,9 @@ async function handlePageview(request, env, ctx) {
       status: 200, headers: CORS_HEADERS,
     });
   }
-  // The profile read tells us whether this visitor is new (12 rows written) or known (about 7) before we spend budget.
+  // Owner ruling 2026-12-16: no daily or per-address cap on page-view and click recording; every beacon that passes the origin and
+  // bot checks (checkBeaconRequest) is recorded.
   const existing = await getVisitorProfile(env, attribution.visitorId);
-  const budget = await takeBeaconBudget(request, env, ctx, existing ? ROWS_KNOWN_VISITOR : ROWS_NEW_VISITOR);
-  if (!budget.ok) {
-    return new Response(JSON.stringify({ success: true, recorded: false, reason: budget.reason }), {
-      status: 200, headers: CORS_HEADERS,
-    });
-  }
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(recordVisitorPageview(env, attribution, visitorContext, page, existing));
@@ -3829,8 +3802,6 @@ async function handleVisitorEvent(request, env, ctx) {
   if (!isWellFormedVisitorId(attribution.visitorId) || !attribution.sessionId) {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  const budget = await takeBeaconBudget(request, env, ctx, ROWS_NEW_VISITOR);
-  if (!budget.ok) return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(recordVisitorIntentEvent(env, eventType, target, linkText, attribution, visitorContext, page));
@@ -4052,8 +4023,8 @@ async function recordVisitorPageview(env, attribution, visitor, page, knownProfi
     ).run();
 
     // A flood that varies session_id must not turn into an email per request: at most a few alert emails a day.
-    if (existing && Number(existing.alert_enabled) && isNewSession && existing.last_alerted_session_id !== attribution.sessionId
-        && await reserveDailyRows(env, 'beacon-alert', 1, dailyBudget(env, 'BEACON_ALERT_DAILY', BEACON_ALERT_DAILY_DEFAULT))) {
+    // Owner ruling 2026-12-16: no daily cap on these alerts. Still one email per visit (session), never one per page.
+    if (existing && Number(existing.alert_enabled) && isNewSession && existing.last_alerted_session_id !== attribution.sessionId) {
       await sendVisitorReturnAlert(env, existing, attribution, visitor, pagePath, pageTitle);
       await env.DB.prepare(`
         UPDATE visitor_profiles
@@ -4643,24 +4614,6 @@ function scheduleLeadAutoGrade(ctx, env, insertResult) {
   gradeLead(env, leadId);
 }
 
-// One email a day when the form caps are reached (form-guard.js). A failure to send it is only logged.
-async function sendFormLimitSummary(env, formKind) {
-  try {
-    const mail = summaryEmail(env, formKind);
-    await sendLeadMonitorEmail(env, mail.subject, mail.text, mail.html);
-  } catch (err) {
-    console.error('Form limit summary email failed:', err && err.message);
-  }
-}
-
-// The visitor's page shows the phone number and a ready email for any 5xx answer (public/form-fallback.js).
-function formLimitResponse() {
-  return new Response(
-    JSON.stringify({ success: false, error: 'Our online form is not taking requests right now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com.' }),
-    { status: 503, headers: CORS_HEADERS }
-  );
-}
-
 async function handlePartsSubmit(request, env, ctx) {
   try {
     let body = {};
@@ -4673,25 +4626,15 @@ async function handlePartsSubmit(request, env, ctx) {
       );
     }
 
-    // Honeypot spam check
-    if (body['bot-field']) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Bot detected' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
-    }
+    // Honeypot (a hidden field people never see). Owner ruling 2026-12-16: never a reason to throw a request away; it only marks it SUSPECT.
+    const honeypotReason = body['bot-field'] ? 'hidden spam-trap field was filled' : '';
 
-    // Required Turnstile verification. A Siteverify outage answers 503 so the page shows the call or email box.
+    // Turnstile security check. Owner ruling 2026-12-16: a failed, missing or unreachable check never throws a request away;
+    // the request is saved and emailed like any other, marked SUSPECT with the reason (suspectReason).
     const turnstile = await checkTurnstile(
       body['cf-turnstile-response'], env.TURNSTILE_SECRET_KEY, request, 'parts_rfq'
     );
-    if (turnstile === 'unavailable') return formLimitResponse();
-    if (turnstile !== 'ok') {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Please complete the security verification and try again. If it cannot load, call (248) 522-2573.' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
-    }
+    const suspect = [turnstileSuspectReason(turnstile), honeypotReason].filter(Boolean).join('; ');
 
     // Customer info
     const customer = body.customer || {};
@@ -4810,21 +4753,16 @@ async function handlePartsSubmit(request, env, ctx) {
         });
         stored = Boolean(insertResult && insertResult.success !== false);
         storedId = insertResult?.meta?.last_row_id ?? null;
+        if (suspect) await markLeadSuspect(env, storedId, suspect);
         scheduleLeadAutoGrade(ctx, env, insertResult);
-        openaiEventId = savedLeadEventId(insertResult);
-        scheduleOpenAiLead(ctx, { env, request, attribution: body.attribution || body.dolphin_attribution, eventId: openaiEventId, email });
+        openaiEventId = suspect ? null : savedLeadEventId(insertResult);
+        if (!suspect) scheduleOpenAiLead(ctx, { env, request, attribution: body.attribution || body.dolphin_attribution, eventId: openaiEventId, email });
       } catch (dbErr) {
         console.error('D1 insert error (parts):', { status: 'unavailable' });
       }
     }
 
-    if (!stored) {
-      const slot = await takeNotSavedEmailSlot(env);
-      if (!slot.send) {
-        if (slot.summary) await sendFormLimitSummary(env, 'parts');
-        return formLimitResponse();
-      }
-    }
+    // Owner ruling 2026-12-16: a post that could not be stored is ALWAYS emailed (marked NOT SAVED); there is no daily cap on these.
     const resendResponse = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -4835,7 +4773,7 @@ async function handlePartsSubmit(request, env, ctx) {
         from: 'Dolphin Centrifuge <noreply@dolphincentrifuge.com>',
         to: formNotifyRecipients(env),
         reply_to: email,
-        subject: stored ? subject : subject + ' | NOT SAVED TO DASHBOARD',
+        subject: suspectSubject(suspect) + (stored ? subject : subject + ' | NOT SAVED TO DASHBOARD'),
         html: html,
       }),
     });
@@ -4854,7 +4792,7 @@ async function handlePartsSubmit(request, env, ctx) {
     }
 
     return new Response(
-      JSON.stringify({ success: true, openai_event_id: openaiEventId }),
+      JSON.stringify({ success: true, openai_event_id: openaiEventId, ...(suspect ? { suspect: true } : {}) }),
       { status: 200, headers: CORS_HEADERS }
     );
   } catch (err) {
@@ -4885,11 +4823,31 @@ async function mcpDailyQuoteState(env) {
 
 // A lead that was saved but whose email to sales failed: say so on the saved row (the dashboard shows it) so the daily
 // lead monitor can tell the owner. One row written, only on failure.
+// Owner ruling 2026-12-16: requests are never thrown away for a failed security check or an AI-agent count. They are saved and
+// emailed, marked SUSPECT so they are easy to spot (and never reported to ad platforms as conversions).
+export function turnstileSuspectReason(result) {
+  if (result === 'ok') return '';
+  return result === 'unavailable' ? 'security check could not run' : 'security check not passed or missing';
+}
+export function suspectSubject(reason) {
+  return reason ? 'SUSPECT (' + reason + ') | ' : '';
+}
+async function markLeadSuspect(env, submissionId, reason) {
+  if (!env.DB || !submissionId || !reason) return;
+  try {
+    await env.DB.prepare(`UPDATE submissions SET admin_notes = ? WHERE id = ?`)
+      .bind(`SUSPECT: ${reason}. Saved and emailed anyway (owner rule: never throw a request away).`, submissionId).run();
+  } catch (err) {
+    console.error('Could not mark lead as suspect:', err && err.message);
+  }
+}
+
 async function markLeadEmailNotSent(env, submissionId, status) {
   if (!env.DB || !submissionId) return;
   try {
     await env.DB.prepare(
-      `UPDATE submissions SET admin_notes = ? WHERE id = ?`
+      // Keeps any earlier note (for example SUSPECT) after this one; the lead monitor looks for notes starting EMAIL NOT SENT.
+      `UPDATE submissions SET admin_notes = ? || CASE WHEN COALESCE(admin_notes, '') = '' THEN '' ELSE ' | ' || admin_notes END WHERE id = ?`
     ).bind(`EMAIL NOT SENT to sales (HTTP ${Number(status) || 0}) at ${new Date().toISOString()}. Reply to this lead from the dashboard.`, submissionId).run();
   } catch (err) {
     console.error('Could not mark lead as not emailed:', err && err.message);
@@ -4928,47 +4886,30 @@ async function handleFormSubmit(request, env, ctx) {
       );
     }
 
-    // Honeypot spam check
-    if (fields['bot-field']) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Bot detected' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
-    }
+    // Honeypot (a hidden field people never see). Owner ruling 2026-12-16: never a reason to throw a request away; it only marks it SUSPECT.
+    const honeypotReason = fields['bot-field'] ? 'hidden spam-trap field was filled' : '';
 
     // Required Turnstile verification. The dolphin-mcp Worker (service binding)
     // authenticates with the shared MCP_SUBMIT_KEY secret instead.
     const viaMcp = await isMcpSubmission(request, env);
     let submissionId = null;
-    // A Siteverify outage answers 503 (formLimitResponse) so the page shows the call or email box; a rejected token stays 400.
+    // Owner ruling 2026-12-16: nothing here throws a request away. A failed, missing or unreachable Turnstile check, and an AI-agent
+    // quote past the usual per-caller (3 a day) or world-wide (25 a day) count or the per-minute pace, is saved and emailed like any
+    // other request, marked SUSPECT with the reason.
     const turnstile = viaMcp ? 'ok' : await checkTurnstile(
       fields['cf-turnstile-response'], env.TURNSTILE_SECRET_KEY, request, 'contact'
     );
-    if (turnstile === 'unavailable') return formLimitResponse();
-    if (turnstile !== 'ok') {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Please complete the security verification and try again. If it cannot load, call (248) 522-2573.' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
-    }
-    // MCP quotes skip Turnstile (an agent cannot solve it), so they have a hard daily cap instead.
-    // Per caller first (3 a UTC day, form-guard.js takeMcpCallerSlot, one usage_meter upsert), then the world-wide 25.
+    const suspectReasons = [];
+    const turnstileReason = turnstileSuspectReason(turnstile);
+    if (turnstileReason) suspectReasons.push(turnstileReason);
+    if (honeypotReason) suspectReasons.push(honeypotReason);
     if (viaMcp) {
+      if (request.headers.get('X-Dolphin-MCP-Suspect') === 'rate') suspectReasons.push('AI agent sent more than 5 quotes in a minute');
       const callerState = await takeMcpCallerSlot(env, request);
-      if (callerState !== 'ok') {
-        return new Response(
-          JSON.stringify({ success: false, error: 'This AI agent has reached its daily limit for quote requests. Please email sales@dolphincentrifuge.com or call (248) 522-2573.' }),
-          { status: callerState === 'over' ? 429 : 503, headers: CORS_HEADERS }
-        );
-      }
-      const mcpState = await mcpDailyQuoteState(env);
-      if (mcpState !== 'ok') {
-        return new Response(
-          JSON.stringify({ success: false, error: 'Quote requests through AI agents are at their daily limit. Please email sales@dolphincentrifuge.com or call (248) 522-2573.' }),
-          { status: mcpState === 'full' ? 429 : 503, headers: CORS_HEADERS }
-        );
-      }
+      if (callerState === 'over') suspectReasons.push('AI agent sent more than 3 quotes today');
+      if ((await mcpDailyQuoteState(env)) === 'full') suspectReasons.push('more than 25 AI-agent quotes today');
     }
+    const suspect = suspectReasons.join('; ');
 
     // Extract fields
     const firstName         = (fields['first_name'] || '').trim();
@@ -5164,23 +5105,18 @@ async function handleFormSubmit(request, env, ctx) {
           partsCount: 0,
         });
         stored = Boolean(insertResult && insertResult.success !== false);
-        scheduleLeadAutoGrade(ctx, env, insertResult);
-        openaiEventId = savedLeadEventId(insertResult);
         submissionId = insertResult?.meta?.last_row_id ?? null;
-        scheduleOpenAiLead(ctx, { env, request, attribution: fields.dolphin_attribution || fields.attribution, eventId: openaiEventId, email });
+        if (suspect) await markLeadSuspect(env, submissionId, suspect);
+        scheduleLeadAutoGrade(ctx, env, insertResult);
+        openaiEventId = suspect ? null : savedLeadEventId(insertResult);
+        if (!suspect) scheduleOpenAiLead(ctx, { env, request, attribution: fields.dolphin_attribution || fields.attribution, eventId: openaiEventId, email });
       } catch (dbErr) {
         console.error('D1 insert error:', { status: 'unavailable' });
       }
     }
 
     // ── Send standard inquiry email ──────────────────────────
-    if (!stored) {
-      const slot = await takeNotSavedEmailSlot(env);
-      if (!slot.send) {
-        if (slot.summary) await sendFormLimitSummary(env, 'contact');
-        return formLimitResponse();
-      }
-    }
+    // Owner ruling 2026-12-16: a post that could not be stored is ALWAYS emailed (marked NOT SAVED); there is no daily cap on these.
     // A network throw from the send is handled like a failed send (status 0): a stored lead is marked not emailed and the
     // visitor still gets the success answer.
     let resendResponse;
@@ -5195,7 +5131,7 @@ async function handleFormSubmit(request, env, ctx) {
           from:     `${firstName} ${lastName} <noreply@dolphincentrifuge.com>`,
           to:       formNotifyRecipients(env),
           reply_to: email,
-          subject:  `Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
+          subject:  `${suspectSubject(suspect)}Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
           html:     emailHtml,
         }),
       });
@@ -5280,6 +5216,8 @@ async function handleFormSubmit(request, env, ctx) {
         success: true,
         openai_event_id: openaiEventId,
         submission_id: submissionId,
+        // A SUSPECT request is saved and emailed, but the page must not count it as a lead conversion (GA4 / Google Ads).
+        ...(suspect ? { suspect: true } : {}),
         message: 'Your inquiry has been received! Our team will respond within a few business days.',
       }),
       { status: 200, headers: CORS_HEADERS }

@@ -1,6 +1,7 @@
 ---
 import ApplicationLayout from '../layouts/ApplicationLayout.astro';
 import FAQ from '../components/FAQ.astro';
+import FormVerification from '../components/FormVerification.astro';
 
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
   import.meta.env.DEV
@@ -781,6 +782,7 @@ jsonLd.push(faqSchema);
         </button>
       </div>
 
+      <FormVerification action="parts_rfq" />
       <!-- Submit -->
       <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4">
         <button type="submit" id="parts-submit-btn" class="px-6 py-3 bg-gold text-navy font-bold rounded-lg hover:bg-gold-light transition disabled:opacity-50 disabled:cursor-not-allowed">
@@ -902,6 +904,17 @@ jsonLd.push(faqSchema);
           }
         }
 
+        // Security check (added 2026-12-16: this form had none, so the Worker refused every request). A missing check never
+        // blocks the request: the first press asks for it, a second press sends anyway and the Worker marks it SUSPECT.
+        var verification = form.querySelector('.dolphin-turnstile');
+        var turnstileToken = (form.querySelector('[name="cf-turnstile-response"]') || {}).value || '';
+        if (!turnstileToken && form.dataset.verifyAsked !== '1') {
+          form.dataset.verifyAsked = '1';
+          setMessage('Please complete the security verification above the button. If it will not load, press the button again and your request will still reach us.', true);
+          if (verification) verification.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+
         submitBtn.disabled = true;
         var originalLabel = submitBtn.textContent;
         submitBtn.textContent = 'Sending...';
@@ -911,6 +924,7 @@ jsonLd.push(faqSchema);
 
         var payload = {
           'bot-field': form.querySelector('input[name="bot-field"]').value,
+          'cf-turnstile-response': turnstileToken,
           customer: customer,
           parts: parts,
           attribution: window.dolphinAttribution && typeof window.dolphinAttribution.getPayload === 'function'
@@ -945,7 +959,8 @@ jsonLd.push(faqSchema);
                 lead_type: 'parts_quote_request',
                 parts_count: submittedPartsCount
               };
-              if (typeof window.dispatchEvent === 'function') {
+              // A SUSPECT request is saved and emailed but is not counted as a lead conversion (owner ruling 2026-12-16).
+            if (data.suspect) { /* no conversion */ } else if (typeof window.dispatchEvent === 'function') {
                 window.dispatchEvent(new CustomEvent('dolphin:generate-lead', { detail: partsLeadDetail }));
               } else if (typeof window.dolphinTrackLead === 'function') {
                 window.dolphinTrackLead(partsLeadDetail);
@@ -958,6 +973,10 @@ jsonLd.push(faqSchema);
           setMessage('Your request could not be sent online just now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com; your details are still in the form.', true);
           if (window.dolphinFormFallback) window.dolphinFormFallback.show(form, { phone: '(248) 522-2573', phoneHref: 'tel:+12485222573', email: 'sales@dolphincentrifuge.com', subject: 'Parts request from the website' });
         } finally {
+          delete form.dataset.verifyAsked;
+          if (window.turnstile && verification && verification.dataset.widgetId) {
+            window.turnstile.reset(verification.dataset.widgetId);
+          }
           submitBtn.disabled = false;
           submitBtn.textContent = originalLabel;
         }

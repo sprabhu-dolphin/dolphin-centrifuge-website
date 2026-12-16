@@ -64,26 +64,23 @@ test('model adapter rejects truncation and invalid source IDs without exposing s
 });
 
 const rpcOf=queue=>(route,data={})=>queue.fetch(new Request('https://internal/'+route,{method:'POST',body:JSON.stringify(data)}));
-test('the meter adds the row counts D1 reports and stops before the query that would pass the daily share',async()=>{
- const storage=new Storage(),meter=storageMeter(storage),R=DAILY_ROWS_READ*4/15;let calls=0;
+// Owner ruling 2026-12-16: Central has no daily caps. The meter only counts; it never refuses a query or a question.
+test('the meter adds the row counts D1 reports and never refuses a query, however many rows were read',async()=>{
+ const storage=new Storage(),meter=storageMeter(storage),R=1000000;let calls=0;
  const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[{v:1}],meta:{rows_read:R,rows_written:2}};},async run(){calls++;return {meta:{rows_read:1,rows_written:3}};}})};
  const db=meteredD1(fake,meter);
  assert.deepEqual(await db.prepare('SELECT 1').bind(1).first(),{v:1});await db.prepare('SELECT 1').all();await db.prepare('INSERT').run();
  assert.deepEqual(await meter.today(),{read:2*R+1,written:7,queries:3,expiresAt:(await storage.get(usageKey())).expiresAt});
- await db.prepare('SELECT 1').all();await db.prepare('SELECT 1').all();assert.equal((await meter.today()).read,4*R+1);
- await assert.rejects(db.prepare('SELECT 1').all(),/CENTRAL_DAILY_LIMIT/);assert.equal(calls,5,'no D1 call once the share is used');
+ for(let i=0;i<20;i++)await db.prepare('SELECT 1').all();
+ assert.equal((await meter.today()).read,22*R+1);assert.equal(calls,23,'every query ran');
 });
-test('at the daily share Central refuses new questions and fails a queued one with one plain line, reading nothing',async()=>{
- const {sql,db}=database(),storage=new Storage();let reads=0;
- const counted={prepare:q=>{reads++;return db.prepare(q);}};
- const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:counted,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
+test('a huge day of reads never stops a question or the health check',async()=>{
+ const {sql,db}=database(),storage=new Storage();
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:db,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
  try{
-  const {id}=await (await rpc('ask',{sid:'s',question:'diesel water',context:'',history:[]})).json();
-  await storage.put(usageKey(),{read:DAILY_ROWS_READ,written:0,queries:1,expiresAt:Date.now()+86400000});
-  const refused=await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]});assert.equal(refused.status,429);assert.equal((await refused.json()).error,LIMIT_MESSAGE);
-  await queue.alarm();const result=await (await rpc('result',{sid:'s',id})).json();assert.equal(result.status,'failed');assert.equal(result.error,LIMIT_MESSAGE);
-  const health=await (await rpc('health')).json();assert.equal(health.d1Today.rowsReadLimit,DAILY_ROWS_READ);assert.equal(health.error,LIMIT_MESSAGE);
-  assert.equal(reads,0);
+  await storage.put(usageKey(),{read:50000000,written:5000000,queries:1,expiresAt:Date.now()+86400000});
+  assert.equal((await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]})).status,202);
+  const health=await (await rpc('health')).json();assert.equal(health.d1Today.rowsReadLimit,null);assert.equal(health.error,undefined);
  }finally{sql.close();}
 });
 test('a release without a search index: the answer says search is being prepared after reading two meta rows',async()=>{
@@ -123,37 +120,22 @@ test('health keeps the knowledge summary for ten minutes, so repeated checks run
   assert.equal(storage.nextAlarm,null,'health armed an alarm');
  }finally{sql.close();}
 });
-test('the meter also stops once Central has written its daily share of rows',async()=>{
+test('the meter never stops on rows written either',async()=>{
  const storage=new Storage(),meter=storageMeter(storage);let calls=0;
- const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[],meta:{rows_read:1,rows_written:0}};},async run(){calls++;return {meta:{rows_read:0,rows_written:DAILY_ROWS_WRITTEN}};}})};
- const db=meteredD1(fake,meter);await db.prepare('INSERT').run();
- await assert.rejects(db.prepare('SELECT 1').all(),/CENTRAL_DAILY_LIMIT/);assert.equal(calls,1);
+ const fake={prepare:()=>({bind(){return this;},async all(){calls++;return {results:[],meta:{rows_read:1,rows_written:0}};},async run(){calls++;return {meta:{rows_read:0,rows_written:10000000}};}})};
+ const db=meteredD1(fake,meter);await db.prepare('INSERT').run();await db.prepare('SELECT 1').all();assert.equal(calls,2);
 });
-// Round 4 (C1): the daily question ceiling.
-test('question N+1 of the UTC day is refused with one plain line and no model call; the next UTC day opens again',async()=>{
- const {DAILY_QUESTIONS,QUESTIONS_MESSAGE,questionsKey}=await import('../workers/central/meter.mjs');
- const {sql,db}=database(),storage=new Storage();let reads=0,calls=0;
- const counted={prepare:q=>{reads++;return db.prepare(q);}};
- const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:counted,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
- const original=globalThis.fetch;globalThis.fetch=async()=>{calls++;throw new Error('no model call expected');};
+// Owner ruling 2026-12-16: no daily question ceiling. Questions are still counted.
+test('question 1,000 of the UTC day is accepted like the first; questions are only counted',async()=>{
+ const {questionsKey}=await import('../workers/central/meter.mjs');
+ const {sql,db}=database(),storage=new Storage();
+ const queue=new CentralQueue({storage},{CLOUD_ENABLED:'true',KNOWLEDGE:db,ANTHROPIC_API_KEY:'synthetic-test-key',CENTRAL_MODEL:'synthetic'}),rpc=rpcOf(queue);
  try{
-  assert.equal(QUESTIONS_MESSAGE,`Central has answered its ${DAILY_QUESTIONS} questions for today. It opens again at 7 PM Eastern (midnight UTC).`);
   assert.equal((await rpc('ask',{sid:'s',question:'diesel water',context:'',history:[]})).status,202);
   assert.equal((await storage.get(questionsKey())).count,1,'an accepted question is counted');
-  await storage.put(questionsKey(),{count:DAILY_QUESTIONS,expiresAt:Date.now()+86400000});
-  const jobs=(await storage.list({prefix:'job:'})).size;
-  const refused=await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]});
-  assert.equal(refused.status,429);assert.deepEqual(await refused.json(),{error:QUESTIONS_MESSAGE,limit:true});
-  assert.equal((await storage.list({prefix:'job:'})).size,jobs,'no job');assert.equal(reads,0,'no D1 query');assert.equal(calls,0,'no model call');
-  // Library-mode questions count against the same ceiling.
-  assert.equal((await rpc('ask',{sid:'u',question:'q',context:'',history:[],mode:'library'})).status,429);
-  // The next UTC day starts a fresh key; the old day's record expires and does not keep the alarm running.
-  const RealDate=Date,tomorrow=RealDate.now()+86400000;
-  globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[tomorrow]));}static now(){return tomorrow;}};
-  try{assert.equal((await rpc('ask',{sid:'v',question:'diesel water',context:'',history:[]})).status,202);}finally{globalThis.Date=RealDate;}
-  assert.ok((await storage.get(questionsKey(tomorrow))).count===1);
-  for(const k of (await storage.list({prefix:'job:'})).keys())await storage.delete(k);
-  assert.equal(await queue.clean(tomorrow+3*86400000),0,'question counters alone do not keep the alarm running');
-  assert.equal((await storage.list({prefix:'questions:'})).size,0,'old days are pruned');
- }finally{globalThis.fetch=original;sql.close();}
+  await storage.put(questionsKey(),{count:999,expiresAt:Date.now()+86400000});
+  assert.equal((await rpc('ask',{sid:'t',question:'diesel water',context:'',history:[]})).status,202);
+  assert.equal((await rpc('ask',{sid:'u',question:'q',context:'',history:[],mode:'library'})).status,202);
+  assert.equal((await storage.get(questionsKey())).count,1001);
+ }finally{sql.close();}
 });

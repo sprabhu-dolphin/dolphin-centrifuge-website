@@ -408,11 +408,12 @@ const credibilityItems = [
           return;
         }
 
-        // The contact Worker requires a Turnstile token on every submission.
+        // A missing check never blocks the request (owner ruling 2026-12-16): the second press sends anyway, marked SUSPECT.
         var verification = form.querySelector('.dolphin-turnstile');
         var turnstileToken = (form.querySelector('[name="cf-turnstile-response"]') || {}).value;
-        if (!turnstileToken) {
-          showError('Please complete the security verification above the button, or call (248) 820-5840.');
+        if (!turnstileToken && form.dataset.verifyAsked !== '1') {
+          form.dataset.verifyAsked = '1';
+          showError('Please complete the security verification above the button. If it will not load, press the button again and your request will still reach us.');
           if (verification) verification.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
@@ -478,7 +479,8 @@ const credibilityItems = [
                 fluid_type: 'Used oil',
                 campaign: 'USED-OIL-001'
               };
-              if (typeof window.dispatchEvent === 'function') {
+              // A SUSPECT request is saved and emailed but is not counted as a lead conversion (owner ruling 2026-12-16).
+            if (result.suspect) { /* no conversion */ } else if (typeof window.dispatchEvent === 'function') {
                 window.dispatchEvent(new CustomEvent('dolphin:generate-lead', { detail: leadDetail }));
               } else if (typeof window.dolphinTrackLead === 'function') {
                 window.dolphinTrackLead(leadDetail);
@@ -491,6 +493,7 @@ const credibilityItems = [
           showError('Your request could not be sent online just now. Please call (248) 820-5840 or email usedoil@dolphincentrifuge.com; your details are still in the form.');
           if (window.dolphinFormFallback) window.dolphinFormFallback.show(form, { phone: '(248) 820-5840', phoneHref: 'tel:+12488205840', email: 'usedoil@dolphincentrifuge.com', subject: 'Used oil centrifuge enquiry from the website' });
         } finally {
+          delete form.dataset.verifyAsked;
           // Tokens are single-use; get a fresh one for any retry.
           if (window.turnstile && verification && verification.dataset.widgetId) {
             window.turnstile.reset(verification.dataset.widgetId);

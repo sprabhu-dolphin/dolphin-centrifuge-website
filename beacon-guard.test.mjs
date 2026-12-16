@@ -1,67 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import worker from './workers/contact-form/index.js';
+import * as beaconGuard from './workers/contact-form/beacon-guard.js';
 import {
-  BEACON_MAX_BODY_BYTES, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR, checkBeaconRequest, isAllowedBeaconOrigin,
-  isWellFormedVisitorId, looksLikeBot, reserveDailyRows, utcDay, BEACON_DAILY_ROWS_DEFAULT, BEACON_ADDRESS_ROWS_DEFAULT,
-  beaconAddressKind, readBeaconBody, reserveBeaconRows, resetBeaconAlertCache,
+  BEACON_MAX_BODY_BYTES, checkBeaconRequest, isAllowedBeaconOrigin, isWellFormedVisitorId, looksLikeBot, readBeaconBody,
 } from './workers/contact-form/beacon-guard.js';
 
-const METER_SQL = readFileSync(new URL('./workers/contact-form/schema-usage-meter-v1.sql', import.meta.url), 'utf8');
 const browserHeaders = { 'Content-Type': 'text/plain', Origin: 'https://dolphincentrifuge.com', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36' };
 
-// A D1-shaped wrapper over a real SQLite database, so the meter statement runs exactly as it will in D1.
-function sqliteD1(db, log = []) {
-  return {
-    log,
-    prepare(sql) {
-      return {
-        bind(...values) { this.values = values; return this; },
-        all: async function () { log.push(sql); return { results: db.prepare(sql).all(...(this.values || [])), success: true }; },
-        first: async function () { log.push(sql); return db.prepare(sql).get(...(this.values || [])) ?? null; },
-        run: async function () { log.push(sql); const r = db.prepare(sql).run(...(this.values || [])); return { success: true, meta: { last_row_id: Number(r.lastInsertRowid) } }; },
-      };
-    },
-  };
-}
-function meterDb() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(METER_SQL);
-  return db;
-}
 
-test('daily meter stops exactly at the budget and a refused beacon writes nothing', async () => {
-  const db = meterDb();
-  const env = { DB: sqliteD1(db) };
-  const results = [];
-  for (let i = 0; i < 5; i++) results.push(await reserveDailyRows(env, 'beacon', ROWS_NEW_VISITOR, 30));
-  assert.deepEqual(results, [true, true, false, false, false]); // 12 + 12 = 24; a third 12 would pass 30
-  assert.equal(db.prepare('SELECT rows_written, requests FROM usage_meter').get().rows_written, 24);
-  assert.equal(db.prepare('SELECT requests FROM usage_meter').get().requests, 2);
-  assert.equal(await reserveDailyRows(env, 'beacon', ROWS_KNOWN_VISITOR, 30), false); // 24 + 7 = 31 > 30
-  assert.equal(await reserveDailyRows(env, 'beacon', 6, 30), true); // 24 + 6 = 30 fits exactly
-});
 
-test('daily meter starts over each UTC day and keeps kinds apart', async () => {
-  const db = meterDb();
-  const env = { DB: sqliteD1(db) };
-  const day1 = Date.parse('2026-12-04T23:59:00Z');
-  const day2 = Date.parse('2026-12-05T00:01:00Z');
-  assert.equal(await reserveDailyRows(env, 'beacon', 12, 12, day1), true);
-  assert.equal(await reserveDailyRows(env, 'beacon', 12, 12, day1), false);
-  assert.equal(await reserveDailyRows(env, 'beacon', 12, 12, day2), true);
-  assert.equal(await reserveDailyRows(env, 'beacon-alert', 1, 1, day1), true);
-  assert.equal(utcDay(day2), '2026-12-05');
-});
 
-test('meter fails closed when D1 cannot answer', async () => {
-  const env = { DB: { prepare() { return { bind() { return this; }, all: async () => { throw new Error('D1 refused'); } }; } } };
-  const original = console.error; console.error = () => {};
-  try { assert.equal(await reserveDailyRows(env, 'beacon', 12, 100), false); } finally { console.error = original; }
-  assert.equal(await reserveDailyRows({}, 'beacon', 12, 100), false);
-});
 
 test('origin, bot, size and visitor id checks', async () => {
   const req = (headers, extra = {}) => Object.assign(new Request('https://worker.example/track/pageview', { method: 'POST', headers, body: '{}' }), extra);
@@ -81,8 +30,9 @@ test('origin, bot, size and visitor id checks', async () => {
   assert.equal(isWellFormedVisitorId('<script>alert(1)</script>'), false);
   const big = new Request('https://worker.example/track/pageview', { method: 'POST', headers: { ...browserHeaders, 'Content-Length': String(BEACON_MAX_BODY_BYTES + 1) }, body: 'x' });
   assert.deepEqual(await checkBeaconRequest(big, {}), { ok: false, status: 413, reason: 'too_large' });
+  // Owner ruling 2026-12-16: no per-address rate limit on beacons, even if the old binding is still attached.
   const limited = { BEACON_LIMIT: { limit: async () => ({ success: false }) } };
-  assert.equal((await checkBeaconRequest(req(browserHeaders), limited)).status, 429);
+  assert.equal((await checkBeaconRequest(req(browserHeaders), limited)).ok, true);
   assert.equal((await checkBeaconRequest(req(browserHeaders), {})).ok, true);
 });
 
@@ -157,15 +107,14 @@ test('Worker drops a beacon with a malformed visitor id before any D1 work', asy
   assert.equal(db.writes.length, 0);
 });
 
-test('Worker records a beacon while the budget lasts and stops recording once it is spent', async () => {
-  const open = recordingDb({ meterAllows: true });
-  assert.equal((await beacon(open)).status, 200);
-  assert.equal(open.writes.filter((w) => w.sql.includes('INSERT INTO visitor_events')).length, 1);
-  const spent = recordingDb({ meterAllows: false });
-  const response = await beacon(spent);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { success: true, recorded: false, reason: 'daily_budget' });
-  assert.equal(spent.writes.length, 0);
+test('owner ruling 2026-12-16: a beacon is recorded even when the old daily budget would have been spent', async () => {
+  for (const meterAllows of [true, false]) {
+    const db = recordingDb({ meterAllows });
+    const response = await beacon(db);
+    assert.equal(response.status, 200);
+    assert.equal(db.writes.filter((w) => w.sql.includes('INSERT INTO visitor_events')).length, 1);
+    assert.equal(db.writes.some((w) => w.sql.includes('usage_meter')), false, 'no budget bookkeeping');
+  }
 });
 
 const leadFields = {
@@ -173,7 +122,7 @@ const leadFields = {
   phone: '5550001111', contact_method: 'email', country: 'US', us_state: 'MI', fluid_type: 'Oil', centrifuge_condition: 'remanufactured_ok',
   dolphin_attribution: JSON.stringify({ form_name: 'mcp_request_quote', source: 'mcp', medium: 'agent', visitor_id: '', session_id: '' }),
 };
-async function submitLead(db, { emailOk = true, mcp = false, env = {} } = {}) {
+async function submitLead(db, { emailOk = true, mcp = false, env = {}, extraHeaders = {} } = {}) {
   const originalFetch = globalThis.fetch; const originalError = console.error; const sent = [];
   console.error = () => {};
   globalThis.fetch = async (url, options) => {
@@ -184,6 +133,7 @@ async function submitLead(db, { emailOk = true, mcp = false, env = {} } = {}) {
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (mcp) { headers['X-Dolphin-MCP-Key'] = 'mcp-secret'; headers['X-Dolphin-MCP-Client'] = '0123456789abcdef'; }
+    Object.assign(headers, extraHeaders);
     const response = await worker.fetch(
       new Request('https://worker.example/', { method: 'POST', headers, body: JSON.stringify({ ...leadFields, 'cf-turnstile-response': 'tok' }) }),
       { DB: db, RESEND_API_KEY: 're_test', TURNSTILE_SECRET_KEY: 'ts', MCP_SUBMIT_KEY: 'mcp-secret', ...env }, { waitUntil() {} },
@@ -192,7 +142,7 @@ async function submitLead(db, { emailOk = true, mcp = false, env = {} } = {}) {
   } finally { globalThis.fetch = originalFetch; console.error = originalError; }
 }
 
-test('a real lead is stored and emailed even when the beacon budget is spent', async () => {
+test('a real lead is stored and emailed and touches no beacon bookkeeping', async () => {
   const db = recordingDb({ meterAllows: false });
   const { response, body, sent } = await submitLead(db);
   assert.equal(response.status, 200);
@@ -229,130 +179,55 @@ test('lead that was neither saved nor emailed is never shown as success', async 
   assert.equal(body.success, false);
 });
 
-test('MCP quotes stop at the daily cap before anything is stored or emailed', async () => {
+// Owner ruling 2026-12-16: an AI-agent quote is never refused. Past the usual counts it is saved and emailed, marked SUSPECT.
+test('MCP quotes past the daily count are still saved and emailed, marked SUSPECT and not sent to ad platforms', async () => {
   const full = recordingDb({ mcpCount: 25 });
   const { response, body, sent } = await submitLead(full, { mcp: true });
-  assert.equal(response.status, 429);
-  assert.equal(body.success, false);
-  assert.equal(full.writes.length, 0);
-  assert.equal(sent.some((s) => s.url.includes('api.resend.com')), false);
+  assert.equal(response.status, 200);
+  assert.equal(body.success, true);
+  assert.equal(full.writes.filter((w) => w.sql.includes('INSERT INTO submissions')).length, 1);
+  const mark = full.writes.find((w) => w.sql.includes('UPDATE submissions SET admin_notes'));
+  assert.match(mark.values[0], /^SUSPECT: more than 25 AI-agent quotes today/);
+  const mail = sent.find((s) => s.url.includes('api.resend.com'));
+  assert.match(mail.body.subject, /^SUSPECT \(more than 25 AI-agent quotes today\) \| Centrifuge Information Request/);
+  assert.equal(body.openai_event_id ?? null, null);
   const room = recordingDb({ mcpCount: 24 });
-  assert.equal((await submitLead(room, { mcp: true })).response.status, 200);
-  const custom = recordingDb({ mcpCount: 3 });
-  assert.equal((await submitLead(custom, { mcp: true, env: { MCP_QUOTES_PER_DAY: '3' } })).response.status, 429);
+  const ok = await submitLead(room, { mcp: true });
+  assert.equal(ok.response.status, 200);
+  assert.doesNotMatch(ok.sent.find((s) => s.url.includes('api.resend.com')).body.subject, /SUSPECT/);
 });
 
-test('MCP quote cap fails closed when D1 cannot count, but a normal form lead is not affected by it', async () => {
+test('an AI-agent quote sent faster than 5 a minute (flagged by dolphin-mcp) is saved and emailed, marked SUSPECT', async () => {
+  const db = recordingDb();
+  const { response, sent } = await submitLead(db, { mcp: true, extraHeaders: { 'X-Dolphin-MCP-Suspect': 'rate' } });
+  assert.equal(response.status, 200);
+  assert.equal(db.writes.filter((w) => w.sql.includes('INSERT INTO submissions')).length, 1);
+  assert.match(sent.find((s) => s.url.includes('api.resend.com')).body.subject, /^SUSPECT \(AI agent sent more than 5 quotes in a minute\)/);
+  // The header means nothing without the MCP key: a public post cannot mark itself or anyone else.
+  const plain = await submitLead(recordingDb(), { extraHeaders: { 'X-Dolphin-MCP-Suspect': 'rate' } });
+  assert.doesNotMatch(plain.sent.find((s) => s.url.includes('api.resend.com')).body.subject, /SUSPECT/);
+});
+
+test('MCP quote count unavailable (D1 cannot count): the quote is still saved and emailed, and a normal lead is unaffected', async () => {
   const broken = recordingDb();
   const realPrepare = broken.prepare.bind(broken);
   broken.prepare = (sql) => { const s = realPrepare(sql); if (sql.includes("attribution_source = 'mcp'")) { s.first = async () => { throw new Error('D1 refused'); }; s.all = s.first; } return s; };
   const original = console.error; console.error = () => {};
   try {
-    assert.equal((await submitLead(broken, { mcp: true })).response.status, 503);
+    const viaMcp = await submitLead(broken, { mcp: true });
+    assert.equal(viaMcp.response.status, 200);
+    assert.ok(viaMcp.sent.some((s) => s.url.includes('api.resend.com')));
     assert.equal((await submitLead(broken, { mcp: false })).response.status, 200);
   } finally { console.error = original; }
 });
 
-// ── Round 4 job B: per-address share, 9,000 shared default, one alert email a day ──
-test('shared beacon default is 9,000 rows and one address may use 1,000 of them', () => {
-  assert.equal(BEACON_DAILY_ROWS_DEFAULT, 9000);
-  assert.equal(BEACON_ADDRESS_ROWS_DEFAULT, 1000);
-});
 
 const fromAddress = (ip) => new Request('https://worker.example/track/pageview', { method: 'POST', headers: ip ? { 'CF-Connecting-IP': ip } : {} });
 
-test('address kind is a 12-hex hash of the address, never the address itself', async () => {
-  const kind = await beaconAddressKind(fromAddress('203.0.113.9'));
-  assert.match(kind, /^beacon:[0-9a-f]{12}$/);
-  assert.equal(kind, await beaconAddressKind(fromAddress('203.0.113.9')));
-  assert.notEqual(kind, await beaconAddressKind(fromAddress('203.0.113.10')));
-  assert.equal(await beaconAddressKind(fromAddress('')), 'beacon:unknown');
-});
 
-test('per-address share refuses one address while the shared budget has room, and never charges the shared bucket', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const env = { DB: sqliteD1(db), BEACON_ADDRESS_ROWS_WRITTEN: '30' };
-  const results = [];
-  for (let i = 0; i < 4; i++) results.push(await reserveBeaconRows(env, fromAddress('203.0.113.9'), 12));
-  assert.deepEqual(results.map((r) => r.ok ? 'ok' : r.reason), ['ok', 'ok', 'address_budget', 'address_budget']);
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 24);
-  // Another address still gets in: the shared bucket (9,000) has plenty of room.
-  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.7'), 12)).ok, true);
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 36);
-  // At most one extra usage_meter row per address, plus the shared row.
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM usage_meter').get().n, 3);
-});
 
-test('exhausted shared budget marks the alert exactly once a day, even across isolates', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const env = { DB: sqliteD1(db), BEACON_DAILY_ROWS_WRITTEN: '12' };
-  assert.equal((await reserveBeaconRows(env, fromAddress('203.0.113.9'), 12)).ok, true);
-  const first = await reserveBeaconRows(env, fromAddress('198.51.100.7'), 12);
-  assert.deepEqual(first, { ok: false, reason: 'daily_budget', firstToday: true });
-  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.8'), 12)).firstToday, false);
-  resetBeaconAlertCache(); // a fresh isolate: the D1 marker still says "already sent"
-  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.9'), 12)).firstToday, false);
-  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind = 'beacon-budget-alert'`).get().n, 1);
-});
 
-test('shared budget spent: beacons from 1,000 new addresses write no meter rows', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const writes = [];
-  const inner = sqliteD1(db);
-  const env = {
-    BEACON_DAILY_ROWS_WRITTEN: '12',
-    DB: {
-      prepare(sql) {
-        const stmt = inner.prepare(sql);
-        const bind = stmt.bind.bind(stmt);
-        stmt.bind = (...values) => { if (/^\s*(INSERT|UPDATE)/i.test(sql)) writes.push(values); return bind(...values); };
-        return stmt;
-      },
-    },
-  };
-  assert.equal((await reserveBeaconRows(env, fromAddress('10.0.0.1'), 12)).ok, true);
-  writes.length = 0;
-  for (let i = 0; i < 1000; i++) {
-    const result = await reserveBeaconRows(env, fromAddress(`192.0.2.${i % 250}.${i}`), 12);
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, 'daily_budget');
-  }
-  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind LIKE 'beacon:%'`).get().n, 1);
-  const kinds = db.prepare(`SELECT kind FROM usage_meter WHERE kind NOT LIKE 'beacon:%' ORDER BY kind`).all().map((r) => r.kind);
-  assert.ok(kinds.every((k) => k === 'beacon' || k === 'beacon-budget-alert') && kinds.includes('beacon'));
-  assert.equal(writes.filter((values) => values.some((v) => /^beacon:[0-9a-f]{12}$/.test(String(v)))).length, 0);
-});
 
-test('address share lost to a concurrent beacon gives the shared rows back', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const request = fromAddress('203.0.113.9');
-  const kind = await beaconAddressKind(request);
-  const inner = sqliteD1(db);
-  const env = {
-    DB: {
-      prepare(sql) {
-        // Step 1 sees room (0 used) although the address row is already full when step 3 runs.
-        if (/^\s*SELECT rows_written/i.test(sql)) {
-          const stmt = inner.prepare(sql);
-          const bind = stmt.bind.bind(stmt);
-          stmt.bind = (...values) => { bind(...values); stmt.first = async () => ({ rows_written: 0 }); return stmt; };
-          return stmt;
-        }
-        return inner.prepare(sql);
-      },
-    },
-  };
-  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, ?, ?, 1)`).run(utcDay(), kind, 1000);
-  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, 'beacon', ?, 1)`).run(utcDay(), 100);
-  const result = await reserveBeaconRows(env, request, 12);
-  assert.deepEqual(result, { ok: false, reason: 'address_budget' });
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 100);
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = ?`).get(utcDay(), kind).rows_written, 1000);
-});
 
 async function beaconsWithMail(db, count, env = {}) {
   const originalFetch = globalThis.fetch; const originalError = console.error; const mails = []; const answers = [];
@@ -370,35 +245,23 @@ async function beaconsWithMail(db, count, env = {}) {
   return { mails, answers };
 }
 
-test('shared budget used up: one plain alert email the first time, none for the next refusals', async () => {
-  resetBeaconAlertCache();
+test('owner ruling 2026-12-16: many addresses and repeat beacons are all recorded, no budget email is ever sent', async () => {
   const db = recordingDb({ meterAllows: false });
   const { mails, answers } = await beaconsWithMail(db, 3);
-  assert.deepEqual(answers, Array(3).fill({ success: true, recorded: false, reason: 'daily_budget' }));
-  assert.equal(mails.length, 1);
-  assert.match(mails[0].subject, /page-view recording stopped/);
-  assert.match(mails[0].text, /Nothing else is affected/);
-  assert.match(mails[0].text, /of 9,000 rows/);
-  assert.doesNotMatch(mails[0].text + mails[0].subject, /\u2014/);
-  assert.equal(db.writes.length, 0);
-  // A second isolate the same day: the D1 marker stops it.
-  resetBeaconAlertCache();
-  assert.equal((await beaconsWithMail(db, 1)).mails.length, 0);
+  assert.equal(answers.every((a) => a.success === true && a.recorded !== false), true);
+  assert.equal(mails.length, 0);
+  const same = recordingDb();
+  const headers = { ...browserHeaders, 'CF-Connecting-IP': '203.0.113.9' };
+  for (let i = 0; i < 3; i++) {
+    const answer = await (await beacon(same, headers, pageviewBody, { BEACON_ADDRESS_ROWS_WRITTEN: '12' })).json();
+    assert.notEqual(answer.recorded, false);
+  }
 });
 
-test('per-address refusal answers address_budget and sends no email', async () => {
-  resetBeaconAlertCache();
-  const db = recordingDb();
-  const originalFetch = globalThis.fetch; const mails = [];
-  globalThis.fetch = async (url) => { if (String(url).includes('api.resend.com')) mails.push(url); return new Response('{}'); };
-  try {
-    const env = { BEACON_ADDRESS_ROWS_WRITTEN: '12', RESEND_API_KEY: 're_test' };
-    const headers = { ...browserHeaders, 'CF-Connecting-IP': '203.0.113.9' };
-    assert.equal((await (await beacon(db, headers, pageviewBody, env)).json()).success, true);
-    assert.deepEqual(await (await beacon(db, headers, pageviewBody, env)).json(), { success: true, recorded: false, reason: 'address_budget' });
-  } finally { globalThis.fetch = originalFetch; }
-  assert.equal(db.meter.get('beacon'), 12, 'the refused beacon did not charge the shared bucket');
-  assert.equal(mails.length, 0);
+test('owner ruling 2026-12-16: the beacon budget, per-address share and budget alert no longer exist', () => {
+  for (const name of ['reserveBeaconRows', 'reserveDailyRows', 'beaconBudgetEmail', 'BEACON_DAILY_ROWS_DEFAULT', 'BEACON_ADDRESS_ROWS_DEFAULT', 'BEACON_ALERT_DAILY_DEFAULT']) {
+    assert.equal(name in beaconGuard, false, name);
+  }
 });
 
 test('beacon body without Content-Length is read as a stream and refused past 32 KB', async () => {

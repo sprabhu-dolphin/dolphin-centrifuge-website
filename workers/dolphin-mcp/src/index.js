@@ -155,9 +155,10 @@ function buildServer(env, request) {
 // this Worker had a public workers.dev address, where a caller could have chosen the header.)
 async function submitQuote(args, env, request) {
   const key = clientKey(request);
+  // Owner ruling 2026-12-16: a fast caller is never refused. Past 5 quotes a minute the quote still goes through, marked SUSPECT.
+  let overPace = false;
   if (env.QUOTE_LIMIT) {
-    const { success } = await env.QUOTE_LIMIT.limit({ key });
-    if (!success) return { error: `Too many quote requests. Try again in a minute or call ${CONTACT.phone}.` };
+    try { overPace = !(await env.QUOTE_LIMIT.limit({ key })).success; } catch { overPace = false; }
   }
   if (!env.CONTACT || !env.MCP_SUBMIT_KEY) {
     return { error: `Quote submission is unavailable right now. Email ${CONTACT.email} or call ${CONTACT.phone}.` };
@@ -205,6 +206,7 @@ async function submitQuote(args, env, request) {
   }
   // The contact Worker's per-caller daily ceiling keys on this hash; the raw address is not sent.
   headers.set('X-Dolphin-MCP-Client', await clientHash(key));
+  if (overPace) headers.set('X-Dolphin-MCP-Suspect', 'rate');
   let res, body;
   try {
     res = await env.CONTACT.fetch('https://dolphin-contact-form/', { method: 'POST', headers, body: JSON.stringify(fields) });

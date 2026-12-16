@@ -144,8 +144,7 @@ export class CentralQueue{
  async fetch(request){
   const route=new URL(request.url).pathname.slice(1),data=await request.json(),now=Date.now(),storage=this.state.storage;
   // Only routes that store expiring records need the cleaning alarm (round 3: a health check or a login writes nothing).
-  // The day's question ceiling (round 4): refused before any job, D1 query or model call.
-  if(route==='ask'&&((await storage.get(questionsKey(now)))?.count||0)>=DAILY_QUESTIONS)return json({error:QUESTIONS_MESSAGE,limit:true},429);
+  // Owner ruling 2026-12-16: no daily question ceiling and no daily D1 share; questions and reads are only counted.
   if(this.env.CLOUD_ENABLED!=='true'&&['ask','agent/claim','feedback'].includes(route))await this.schedule();
   if(route==='login-attempt'){
    // Wrong passwords are counted in this object's memory only (owner order 2026-12-04, round 3): a failed login writes
@@ -163,7 +162,6 @@ export class CentralQueue{
    if(this.env.CLOUD_ENABLED==='true'){const today=await storageMeter(storage).today(),d1Today={rowsRead:today.read,rowsWritten:today.written,queries:today.queries,rowsReadLimit:DAILY_ROWS_READ,rowsWrittenLimit:DAILY_ROWS_WRITTEN};try{if(!this.knowledgeInfo||now-this.knowledgeInfo.at>600000){const kb=new CloudKnowledge(this.d1(this.env.KNOWLEDGE));await kb.load();this.knowledgeInfo={at:now,info:kb.info};}return json({connected:!!this.env.ANTHROPIC_API_KEY,hosting:'cloud',knowledge:this.knowledgeInfo.info,d1Today});}catch(error){return json({connected:false,hosting:'cloud',knowledge:null,d1Today,...(error.message==='CENTRAL_DAILY_LIMIT'?{error:LIMIT_MESSAGE}:{})});}}
    const meta=await storage.get('agent');return json({connected:!!meta&&now-meta.lastSeen<90000,lastSeen:meta?.lastSeen||null,knowledge:meta?.knowledge||null});
   }
-  if(route==='ask'&&this.env.CLOUD_ENABLED==='true'&&(await storageMeter(storage).today()).read>=DAILY_ROWS_READ)return json({error:LIMIT_MESSAGE},429);
   if(route==='inquiries'){try{const result=await readInquiries(new URL(data.url),this.d1(this.env.SUBMISSIONS));return json(result.data,result.status||200);}catch(error){if(error.message==='CENTRAL_DAILY_LIMIT')return json({error:LIMIT_MESSAGE},429);throw error;}}
   if(route==='ask')return storage.transaction(async tx=>{
    const jobs=await tx.list({prefix:'job:'});
