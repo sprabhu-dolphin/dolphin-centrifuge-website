@@ -74,7 +74,7 @@ test('read share: dashboard is refused with 503 once used up, beacons answer 200
   assert.ok(beacon.status === 200 || beacon.status === 204, 'beacons never fail the visitor (status ' + beacon.status + ')');
 });
 
-test('read share: the dashboard stops at 250,000 rows read, the beacons only at the full 300,000', async () => {
+test('read share: the dashboard stops at 2,000,000 rows read, the beacons only at the full 2,500,000', async () => {
   const token = 'test-token';
   const hash = Buffer.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).toString('hex');
   const today = new Date().toISOString().slice(0, 10);
@@ -99,10 +99,11 @@ test('read share: the dashboard stops at 250,000 rows read, the beacons only at 
   };
   const original = console.error; console.error = () => {};
   try {
-    assert.deepEqual(await scenario(240000), { admin: 200, beacon: 'recorded' });
-    const between = await scenario(260000);
-    assert.equal(between.admin, 503, 'dashboard refused past 250,000');
-    assert.notEqual(between.beacon, 'read_share', 'beacons still run between 250,000 and 300,000');
-    assert.equal((await scenario(300000)).beacon, 'read_share');
+    assert.deepEqual(await scenario(300000), { admin: 200, beacon: 'recorded' }, 'the old 250,000/300,000 caps no longer lock anyone out');
+    assert.deepEqual(await scenario(1990000), { admin: 200, beacon: 'recorded' });
+    const between = await scenario(2010000);
+    assert.equal(between.admin, 503, 'dashboard refused past 2,000,000 when no saved copy exists');
+    assert.notEqual(between.beacon, 'read_share', 'beacons still run between 2,000,000 and 2,500,000');
+    assert.equal((await scenario(2500000)).beacon, 'read_share');
   } finally { console.error = original; }
 });

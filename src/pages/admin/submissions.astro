@@ -1637,6 +1637,14 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       [visitorDirectory, pagesContainer, callsContainer, tableContainer].forEach(el => { if (el) { el.className = ''; el.innerHTML = PAUSED_HTML; } });
       if (countBadge) countBadge.textContent = 'Paused';
     }
+    // The Worker answers with its last saved copy when live reads are paused; say so, with the time it was saved.
+    function noteSaved(resp) {
+      const at = resp && resp.headers && resp.headers.get('X-Admin-Stale-At');
+      if (!at || !dashboardAlert) return;
+      const when = new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+      dashboardAlert.textContent = `Live numbers are paused for a while, so you are seeing the last saved copy (from ${when}). Nothing is lost: new leads and calls are still saved and emailed.`;
+      dashboardAlert.hidden = false;
+    }
     async function noteReadShare(resp) {
       if (!resp || resp.status !== 503) return false;
       const j = await resp.clone().json().catch(() => ({}));
@@ -1662,6 +1670,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           return;
         }
         clearDashboardAlert();
+        noteSaved(resp);
         const json = await resp.json();
         allData = json.data || [];
         dataTruncated = !!json.truncated;
@@ -1683,6 +1692,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           headers: { 'Authorization': `Bearer ${token}` }
         });
         if (await noteReadShare(resp)) return;
+        noteSaved(resp);
         if (!resp.ok) throw new Error('Visitor load failed');
         const json = await resp.json();
         allVisitors = json.data || [];
@@ -1700,6 +1710,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           headers: { 'Authorization': `Bearer ${token}` }
         });
         if (await noteReadShare(resp)) return;
+        noteSaved(resp);
         if (!resp.ok) throw new Error('Calls load failed');
         const json = await resp.json();
         allCalls = json.data || [];
@@ -1744,6 +1755,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           headers: { 'Authorization': `Bearer ${token}` }
         });
         if (!resp.ok) { await noteReadShare(resp); if (summaryTiles) summaryTiles.innerHTML = ''; return; }
+        noteSaved(resp);
         const json = await resp.json();
         if (!json || json.success !== true) { if (summaryTiles) summaryTiles.innerHTML = ''; return; }
         renderSummary(json);
@@ -1804,6 +1816,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           await noteReadShare(resp);
           pagesData = { top: [], entry: [], exit: [] }; renderPages(); return;
         }
+        noteSaved(resp);
         const json = await resp.json();
         pagesData = { top: json.top || [], entry: json.entry || [], exit: json.exit || [] };
         renderPages();

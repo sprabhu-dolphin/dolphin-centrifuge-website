@@ -17,6 +17,9 @@ GADS_CUSTOMER_ID = "3917484159"
 GADS_LOGIN_CUSTOMER_ID = "6124315358"
 GOOGLE_ADS_API_VERSION = "v24"
 LEAD_MONITOR_DAYS = "14"
+# Daily D1 read shares for this Worker (read-meter.js). Raised 2026-12-16 from 300,000 / 250,000 after the owner was locked out.
+FORMS_DAILY_ROWS_READ = "2500000"
+FORMS_DASHBOARD_ROWS_READ = "2000000"
 LEAD_MONITOR_END_OFFSET_DAYS = "1"
 # Lead-monitor alerts: blank = the FORM_NOTIFY_TO people below.
 LEAD_MONITOR_ALERT_TO = ""
@@ -96,7 +99,7 @@ database_id  = "f6a6be5e-24fb-423c-807e-7a25ff4e76e5"
 # The real guard is the daily row budget in usage_meter (schema-usage-meter-v1.sql); see beacon-guard.js.
 # Optional vars: BEACON_DAILY_ROWS_WRITTEN (default 9000), BEACON_ADDRESS_ROWS_WRITTEN (per-address share, default 1000), BEACON_ALERT_DAILY (default 50), MCP_QUOTES_PER_DAY (default 25),
 # FORM_STORE_DAILY (stored form posts a day, default 200), FORM_NOTSAVED_EMAIL_DAILY (NOT SAVED owner emails a day, default 40),
-# FORMS_DAILY_ROWS_READ (this Worker's share of the account's daily D1 reads, default 300000; /admin is refused at FORMS_DASHBOARD_ROWS_READ, default 250000, the beacons at the full share).
+# FORMS_DAILY_ROWS_READ (this Worker's share of the account's daily D1 reads, default 2500000; /admin is refused at FORMS_DASHBOARD_ROWS_READ, default 2000000, the beacons at the full share). When /admin is refused it serves the last saved copy instead.
 [[ratelimits]]
 name = "BEACON_LIMIT"
 namespace_id = "1802"

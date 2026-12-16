@@ -54,11 +54,11 @@ const worker = {
 
     // ── Route: GET /admin/submissions ────────────────────────
     if (request.method === 'GET' && path === '/admin/submissions') {
-      return handleAdminGet(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, 0, handleAdminGet);
     }
 
     if (request.method === 'GET' && path === '/admin/visitors') {
-      return handleAdminVisitorsGet(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, 0, handleAdminVisitorsGet);
     }
 
     if (request.method === 'GET' && path.startsWith('/admin/visitors/') && path.endsWith('/events')) {
@@ -67,7 +67,7 @@ const worker = {
     }
 
     if (request.method === 'GET' && path === '/admin/calls') {
-      return handleAdminCallsGet(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, 0, handleAdminCallsGet);
     }
 
     if (request.method === 'GET' && path === '/admin/summary') {
@@ -2496,30 +2496,71 @@ export function adminCacheKey(request) {
   return new Request(`https://dolphin-admin-cache.invalid${url.pathname}${query ? `?${query}` : ''}`);
 }
 
+// Never a blank dashboard (owner order 2026-12-16): every good answer also goes into a 30-day "saved copy". If the live read
+// fails (the daily read share is used up, or D1 errors), the saved copy is served with X-Admin-Stale-At, and the page says so.
+// ttlSeconds 0 = no short-term cache (lists that change when you grade or tag), saved copy only.
+const ADMIN_SAVED_COPY_SECONDS = 30 * 24 * 60 * 60;
+
+export function adminSavedCopyKey(request) {
+  const key = new URL(adminCacheKey(request).url);
+  key.hostname = 'dolphin-admin-saved.invalid';
+  return new Request(key.toString());
+}
+
 export async function cachedAdminResponse(request, env, ctx, authorize, ttlSeconds, handler) {
   if (!(await authorize(request, env))) return reportUnauthorizedResponse();
   const cache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
   const fresh = new URL(request.url).searchParams.get('fresh') === '1';
   const key = adminCacheKey(request);
+  const savedKey = adminSavedCopyKey(request);
   const finish = (response, state) => {
     const out = new Response(response.body, response);
     out.headers.set('Cache-Control', 'private, no-store');
     out.headers.set('X-Admin-Cache', state);
     return out;
   };
-  if (cache && !fresh) {
+  const later = (promise) => {
+    const p = promise.catch((err) => console.error('Admin cache put failed:', err && err.message));
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p); else return p;
+    return null;
+  };
+  const savedCopy = async () => {
+    if (!cache) return null;
+    const hit = await cache.match(savedKey).catch(() => null);
+    return hit ? finish(hit, 'saved') : null;
+  };
+  if (cache && !fresh && ttlSeconds > 0) {
     const hit = await cache.match(key).catch(() => null);
     if (hit) return finish(hit, 'hit');
   }
-  const response = await handler(request, env, ctx);
+  let response;
+  try {
+    response = await handler(request, env, ctx);
+  } catch (err) {
+    const saved = await savedCopy();
+    if (saved) return saved;
+    throw err;
+  }
+  if (response.status >= 500) {
+    const saved = await savedCopy();
+    if (saved) return saved;
+  }
   // A partial answer (one source failed) is shown but never cached, so the next load tries again.
   if (cache && response.status === 200 && response.headers.get('X-Partial') !== '1') {
-    const stored = new Response(await response.clone().arrayBuffer(), {
+    const body = await response.clone().arrayBuffer();
+    const savedAt = new Date().toISOString();
+    const waits = [];
+    if (ttlSeconds > 0) {
+      waits.push(later(cache.put(key, new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttlSeconds}` },
+      }))));
+    }
+    waits.push(later(cache.put(savedKey, new Response(body, {
       status: 200,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttlSeconds}` },
-    });
-    const put = cache.put(key, stored).catch((err) => console.error('Admin cache put failed:', err && err.message));
-    if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ADMIN_SAVED_COPY_SECONDS}`, 'X-Admin-Stale-At': savedAt },
+    }))));
+    await Promise.all(waits.filter(Boolean));
   }
   return finish(response, cache ? 'miss' : 'off');
 }
