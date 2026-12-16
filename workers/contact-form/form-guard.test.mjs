@@ -41,7 +41,7 @@ test('if D1 cannot count: the owner email is still sent (fail open), storing is 
   assert.equal(await takeDailySlot(env, 'form', 5), 'unknown');
 });
 
-test('read share: dashboard is refused with 503 once used up, beacons answer 200 recorded:false, nothing throws', async () => {
+test('read share: once used up the dashboard still answers (owner order 2026-12-16), beacons answer 200 recorded:false, nothing throws', async () => {
   const token = 'test-token';
   const hash = Buffer.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).toString('hex');
   const { db, binding } = meterDb();
@@ -60,12 +60,12 @@ test('read share: dashboard is refused with 503 once used up, beacons answer 200
   const env = { DB: raw, DC_ADMIN_TOKEN_HASH: hash, FORMS_DAILY_ROWS_READ: '500' };
   const pending = []; const ctx = { waitUntil: (p) => pending.push(p) };
   const admin = () => guardedFetch(new Request('https://x.test/admin/submissions', { headers: { Authorization: 'Bearer ' + token } }), env, ctx);
+  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, 'reads', 1000, 1)`).run(new Date().toISOString().slice(0, 10));
   const first = await admin();
-  assert.notEqual(first.status, 503, 'the first dashboard request runs');
+  assert.notEqual(first.status, 503, 'the dashboard runs with the share already used up');
   await Promise.all(pending);
   const second = await admin();
-  assert.equal(second.status, 503);
-  assert.match((await second.json()).error, /database reads for today/);
+  assert.notEqual(second.status, 503, 'and keeps running');
   const beacon = await guardedFetch(new Request('https://x.test/track/event', {
     method: 'POST',
     headers: { Origin: 'https://dolphincentrifuge.com', 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json' },
@@ -74,7 +74,7 @@ test('read share: dashboard is refused with 503 once used up, beacons answer 200
   assert.ok(beacon.status === 200 || beacon.status === 204, 'beacons never fail the visitor (status ' + beacon.status + ')');
 });
 
-test('read share: the dashboard stops at 250,000 rows read, the beacons only at the full 300,000', async () => {
+test('read share: the dashboard is never refused (owner order 2026-12-16); the beacons stop at the full 300,000', async () => {
   const token = 'test-token';
   const hash = Buffer.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).toString('hex');
   const today = new Date().toISOString().slice(0, 10);
@@ -100,9 +100,10 @@ test('read share: the dashboard stops at 250,000 rows read, the beacons only at 
   const original = console.error; console.error = () => {};
   try {
     assert.deepEqual(await scenario(240000), { admin: 200, beacon: 'recorded' });
-    const between = await scenario(260000);
-    assert.equal(between.admin, 503, 'dashboard refused past 250,000');
-    assert.notEqual(between.beacon, 'read_share', 'beacons still run between 250,000 and 300,000');
-    assert.equal((await scenario(300000)).beacon, 'read_share');
+    assert.deepEqual(await scenario(260000), { admin: 200, beacon: 'recorded' }, 'past the old 250,000 the dashboard still answers');
+    const full = await scenario(300000);
+    assert.equal(full.admin, 200, 'the dashboard answers even with the whole share used');
+    assert.equal(full.beacon, 'read_share');
+    assert.equal((await scenario(50000000)).admin, 200);
   } finally { console.error = original; }
 });

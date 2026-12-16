@@ -26,7 +26,7 @@ import {
 } from './beacon-guard.js';
 import { checkAllDatabaseSizes } from './size-alarm.js';
 import { takeFormStoreSlot, takeNotSavedEmailSlot, takeMcpCallerSlot, summaryEmail } from './form-guard.js';
-import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT, DASHBOARD_ROWS_READ_DEFAULT } from './read-meter.js';
+import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT } from './read-meter.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
 const SOURCE_RETRY_COUNT = 2;
@@ -54,11 +54,11 @@ const worker = {
 
     // ── Route: GET /admin/submissions ────────────────────────
     if (request.method === 'GET' && path === '/admin/submissions') {
-      return handleAdminGet(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, 0, handleAdminGet);
     }
 
     if (request.method === 'GET' && path === '/admin/visitors') {
-      return handleAdminVisitorsGet(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, 0, handleAdminVisitorsGet);
     }
 
     if (request.method === 'GET' && path.startsWith('/admin/visitors/') && path.endsWith('/events')) {
@@ -67,7 +67,7 @@ const worker = {
     }
 
     if (request.method === 'GET' && path === '/admin/calls') {
-      return handleAdminCallsGet(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, 0, handleAdminCallsGet);
     }
 
     if (request.method === 'GET' && path === '/admin/summary') {
@@ -165,48 +165,37 @@ export function stripSiteRoutePrefix(request) {
   return new Request(url.toString(), request);
 }
 
-// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the dashboard routes
-// (/admin*, refused at 250,000) and the two visitor beacons (refused at the full share) are ever refused; form posts, phone calls, the Talkroute webhook and
-// the daily lead monitor only record their reads and always run.
-const ENFORCED_READ_PATHS = (path) => path.startsWith('/admin') || path === '/track/pageview' || path === '/track/event';
+// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the two visitor
+// beacons are ever refused (at the full share); form posts, phone calls, the Talkroute webhook and the daily lead monitor only
+// record their reads and always run.
+// OWNER ORDER 2026-12-16: the dashboard (/admin*) is never refused, never metered, and adds nothing to the share, so it can
+// neither be locked out nor stop page-view recording. Do not add any cap or limit here without the owner's approval.
+const ENFORCED_READ_PATHS = (path) => path === '/track/pageview' || path === '/track/event';
 
 export async function guardedFetch(request, env, ctx) {
   if (!env.DB) return worker.fetch(request, env, ctx);
   const path = new URL(request.url).pathname;
+  if (path === '/admin' || path.startsWith('/admin/')) return worker.fetch(request, env, ctx);
   const enforce = ENFORCED_READ_PATHS(path);
-  // Same shared counter for every route; only the refusal point differs. Dashboard routes stop at 250,000 rows read, the
-  // beacons at the full share, so the dashboard cannot silently stop page-view recording.
-  const share = dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT);
-  const budget = path.startsWith('/admin')
-    ? Math.min(share, dailyBudget(env, 'FORMS_DASHBOARD_ROWS_READ', DASHBOARD_ROWS_READ_DEFAULT))
-    : share;
+  const budget = dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT);
   const meter = createReadMeter(env.DB, { budget });
-  let refused = false;
   const watched = {
     add: (rows) => meter.add(rows),
-    async check() { try { await meter.check(); } catch (err) { refused = true; throw err; } },
+    check: () => meter.check(),
   };
   const guardedEnv = { ...env, DB: meteredD1(env.DB, watched, { enforce }) };
   const finish = () => { try { if (ctx && ctx.waitUntil) ctx.waitUntil(meter.settle()); } catch { /* the meter is a courtesy */ } };
   try {
     const response = await worker.fetch(request, guardedEnv, ctx);
-    // A dashboard handler may have caught the refusal and answered 500; say what happened instead.
-    if (refused && enforce && path.startsWith('/admin') && response.status >= 500) return readShareResponse();
     return response;
   } catch (err) {
-    if (err && err.name === 'ReadShareExhausted') return enforce && path.startsWith('/admin') ? readShareResponse() : new Response(JSON.stringify({ success: true, recorded: false, reason: 'read_share' }), { status: 200, headers: CORS_HEADERS });
+    if (err && err.name === 'ReadShareExhausted') return new Response(JSON.stringify({ success: true, recorded: false, reason: 'read_share' }), { status: 200, headers: CORS_HEADERS });
     throw err;
   } finally {
     finish();
   }
 }
 
-function readShareResponse() {
-  return new Response(
-    JSON.stringify({ success: false, error: 'The dashboard has used its share of the database reads for today. Please try again after 7 PM Eastern (00:00 UTC). Leads and calls are still being saved and emailed.' }),
-    { status: 503, headers: { ...CORS_HEADERS, 'Retry-After': '3600' } }
-  );
-}
 
 export default {
   fetch(request, env, ctx) {
@@ -2496,30 +2485,71 @@ export function adminCacheKey(request) {
   return new Request(`https://dolphin-admin-cache.invalid${url.pathname}${query ? `?${query}` : ''}`);
 }
 
+// Never a blank dashboard (owner order 2026-12-16): every good answer also goes into a 30-day "saved copy". If the live read
+// fails (the daily read share is used up, or D1 errors), the saved copy is served with X-Admin-Stale-At, and the page says so.
+// ttlSeconds 0 = no short-term cache (lists that change when you grade or tag), saved copy only.
+const ADMIN_SAVED_COPY_SECONDS = 30 * 24 * 60 * 60;
+
+export function adminSavedCopyKey(request) {
+  const key = new URL(adminCacheKey(request).url);
+  key.hostname = 'dolphin-admin-saved.invalid';
+  return new Request(key.toString());
+}
+
 export async function cachedAdminResponse(request, env, ctx, authorize, ttlSeconds, handler) {
   if (!(await authorize(request, env))) return reportUnauthorizedResponse();
   const cache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
   const fresh = new URL(request.url).searchParams.get('fresh') === '1';
   const key = adminCacheKey(request);
+  const savedKey = adminSavedCopyKey(request);
   const finish = (response, state) => {
     const out = new Response(response.body, response);
     out.headers.set('Cache-Control', 'private, no-store');
     out.headers.set('X-Admin-Cache', state);
     return out;
   };
-  if (cache && !fresh) {
+  const later = (promise) => {
+    const p = promise.catch((err) => console.error('Admin cache put failed:', err && err.message));
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p); else return p;
+    return null;
+  };
+  const savedCopy = async () => {
+    if (!cache) return null;
+    const hit = await cache.match(savedKey).catch(() => null);
+    return hit ? finish(hit, 'saved') : null;
+  };
+  if (cache && !fresh && ttlSeconds > 0) {
     const hit = await cache.match(key).catch(() => null);
     if (hit) return finish(hit, 'hit');
   }
-  const response = await handler(request, env, ctx);
+  let response;
+  try {
+    response = await handler(request, env, ctx);
+  } catch (err) {
+    const saved = await savedCopy();
+    if (saved) return saved;
+    throw err;
+  }
+  if (response.status >= 500) {
+    const saved = await savedCopy();
+    if (saved) return saved;
+  }
   // A partial answer (one source failed) is shown but never cached, so the next load tries again.
   if (cache && response.status === 200 && response.headers.get('X-Partial') !== '1') {
-    const stored = new Response(await response.clone().arrayBuffer(), {
+    const body = await response.clone().arrayBuffer();
+    const savedAt = new Date().toISOString();
+    const waits = [];
+    if (ttlSeconds > 0) {
+      waits.push(later(cache.put(key, new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttlSeconds}` },
+      }))));
+    }
+    waits.push(later(cache.put(savedKey, new Response(body, {
       status: 200,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttlSeconds}` },
-    });
-    const put = cache.put(key, stored).catch((err) => console.error('Admin cache put failed:', err && err.message));
-    if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ADMIN_SAVED_COPY_SECONDS}`, 'X-Admin-Stale-At': savedAt },
+    }))));
+    await Promise.all(waits.filter(Boolean));
   }
   return finish(response, cache ? 'miss' : 'off');
 }

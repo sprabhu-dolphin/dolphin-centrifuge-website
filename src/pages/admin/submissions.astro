@@ -1626,17 +1626,45 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       loginBtn.disabled = false;
     }
 
-    // ── Notice when the Worker pauses the dashboard (daily database-read share used up) ──
+    // ── Notice when part of the dashboard could not load ──
+    // The dashboard is never refused or metered (2026-12-16). If the database or Google has a problem, the list that
+    // failed says so plainly. It never shows an empty "0 results", which would read like lost data.
     const dashboardAlert = document.getElementById('sc-alert');
-    function clearDashboardAlert() { if (dashboardAlert) { dashboardAlert.hidden = true; dashboardAlert.textContent = ''; } }
-    async function noteReadShare(resp) {
-      if (!resp || resp.status !== 503) return false;
-      const j = await resp.clone().json().catch(() => ({}));
+    const FAIL_HTML = '<div class="empty">This list could not load just now. Nothing is lost: new leads and calls are still saved and emailed. Refresh in a minute to try again.</div>';
+    const failedLists = { leads: false, visitors: false, calls: false, pages: false, summary: false };
+    function listContainer(key) {
+      return key === 'leads' ? tableContainer : key === 'visitors' ? visitorDirectory : key === 'calls' ? callsContainer : key === 'pages' ? pagesContainer : null;
+    }
+    function clearDashboardAlert() {
+      Object.keys(failedLists).forEach(k => { failedLists[k] = false; });
+      if (dashboardAlert) { dashboardAlert.hidden = true; dashboardAlert.textContent = ''; }
+    }
+    function activeListKey() {
+      return activeView === 'calls' ? 'calls' : activeView === 'pages' ? 'pages' : (activeView === 'activity' || activeView === 'known') ? 'visitors' : 'leads';
+    }
+    function showFailedLists() {
+      Object.keys(failedLists).forEach(k => {
+        if (!failedLists[k]) return;
+        const el = listContainer(k);
+        if (el) { el.className = ''; el.innerHTML = (k === 'visitors' ? '<h2>Known Visitors</h2>' : '') + FAIL_HTML; }
+      });
+      if (countBadge && failedLists[activeListKey()]) countBadge.textContent = 'Could not load';
+    }
+    function noteLoadFailure(key, status) {
+      failedLists[key] = true;
       if (dashboardAlert) {
-        dashboardAlert.textContent = j.error || 'The dashboard has used its share of the database reads for today. Please try again after 7 PM Eastern.';
+        dashboardAlert.textContent = `Part of the dashboard could not load just now${status ? ` (server answered ${status})` : ''}. Nothing is lost: new leads and calls are still saved and emailed. Refresh in a minute to try again.`;
         dashboardAlert.hidden = false;
       }
-      return true;
+      showFailedLists();
+    }
+    // The Worker answers with its last saved copy when a live read fails; say so, with the time it was saved.
+    function noteSaved(resp) {
+      const at = resp && resp.headers && resp.headers.get('X-Admin-Stale-At');
+      if (!at || !dashboardAlert) return;
+      const when = new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+      dashboardAlert.textContent = `Live numbers could not load just now, so you are seeing the last saved copy (from ${when}). Nothing is lost: new leads and calls are still saved and emailed.`;
+      dashboardAlert.hidden = false;
     }
 
     // ── Load submissions ───────────────────────────────────────
@@ -1646,12 +1674,14 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           headers: { 'Authorization': `Bearer ${token}` }
         });
         if (resp.status === 401) { logout(); return; }
-        if (await noteReadShare(resp)) {
-          tableContainer.innerHTML = '<div class="empty">Paused for today: see the note at the top.</div>';
-          countBadge.textContent = 'Paused';
+        clearDashboardAlert();
+        if (!resp.ok) {
+          noteLoadFailure('leads', resp.status);
+          // The other lists have their own data; still try them.
+          loadVisitors(token); loadSummary(token); refreshPagesIfOpen(token); loadCalls(token);
           return;
         }
-        clearDashboardAlert();
+        noteSaved(resp);
         const json = await resp.json();
         allData = json.data || [];
         dataTruncated = !!json.truncated;
@@ -1664,6 +1694,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       } catch (err) {
         tableContainer.innerHTML = '<div class="empty">Failed to load data. Check your connection.</div>';
         countBadge.textContent = 'Failed to load';
+        if (dashboardAlert) { dashboardAlert.textContent = 'The dashboard could not reach the server. Check your connection and refresh. Nothing is lost.'; dashboardAlert.hidden = false; }
       }
     }
 
@@ -1672,13 +1703,15 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         const resp = await fetch(`${WORKER_URL}/admin/visitors${rangeQuery()}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
-        if (!resp.ok) throw new Error('Visitor load failed');
+        if (!resp.ok) { noteLoadFailure('visitors', resp.status); return; }
+        noteSaved(resp);
         const json = await resp.json();
+        failedLists.visitors = false;
         allVisitors = json.data || [];
         visitorsTruncated = !!json.truncated;
         applySearch();
       } catch (err) {
-        visitorDirectory.innerHTML = '<h2>Known Visitors</h2><div class="attrib-muted">Visitor profiles are not available yet.</div>';
+        noteLoadFailure('visitors', 0);
       }
     }
 
@@ -1688,15 +1721,16 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         const resp = await fetch(`${WORKER_URL}/admin/calls${rangeQuery()}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
-        if (!resp.ok) throw new Error('Calls load failed');
+        if (!resp.ok) { noteLoadFailure('calls', resp.status); return; }
+        noteSaved(resp);
         const json = await resp.json();
+        failedLists.calls = false;
         allCalls = json.data || [];
         callsTruncated = !!json.truncated;
         callsConnected = json.connected !== false;
         applySearch();
       } catch (err) {
-        allCalls = [];
-        callsContainer.innerHTML = '<div class="empty">Phone leads could not be loaded. Try refreshing.</div>';
+        noteLoadFailure('calls', 0);
       }
     }
 
@@ -1731,7 +1765,8 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         const resp = await fetch(`${WORKER_URL}/admin/summary${rangeQuery()}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
-        if (!resp.ok) { await noteReadShare(resp); if (summaryTiles) summaryTiles.innerHTML = ''; return; }
+        if (!resp.ok) { noteLoadFailure('summary', resp.status); if (summaryTiles) summaryTiles.innerHTML = ''; return; }
+        noteSaved(resp);
         const json = await resp.json();
         if (!json || json.success !== true) { if (summaryTiles) summaryTiles.innerHTML = ''; return; }
         renderSummary(json);
@@ -1746,7 +1781,12 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
 
     function renderPages() {
       if (!pagesContainer) return;
+      if (failedLists.pages) { showFailedLists(); return; }
       const rows = (pagesData && pagesData[pagesTab]) || [];
+      if (activeView === 'pages' && countBadge) {
+        const pageLabel = pagesTab === 'top' ? 'page' : `${pagesTab} page`;
+        countBadge.textContent = `${rows.length} ${pageLabel}${rows.length === 1 ? '' : 's'}`;
+      }
       if (!rows.length) {
         pagesContainer.innerHTML = '<div class="empty">No page activity in this range.</div>';
         return;
@@ -1788,15 +1828,16 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         });
         if (!resp.ok) {
           pagesLoadedFor = '';
-          await noteReadShare(resp);
-          pagesData = { top: [], entry: [], exit: [] }; renderPages(); return;
+          noteLoadFailure('pages', resp.status); return;
         }
+        noteSaved(resp);
         const json = await resp.json();
+        failedLists.pages = false;
         pagesData = { top: json.top || [], entry: json.entry || [], exit: json.exit || [] };
         renderPages();
       } catch (err) {
-        pagesData = { top: [], entry: [], exit: [] };
-        renderPages();
+        pagesLoadedFor = '';
+        noteLoadFailure('pages', 0);
       }
     }
 
@@ -2627,6 +2668,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         countBadge.textContent =
           `${leadsFiltered.length} ${leadsFiltered.length === 1 ? 'entry' : 'entries'} · ${returning} returning${dataTruncated ? ' · showing newest 10k' : ''}`;
       }
+      showFailedLists();
     }
 
     searchInput.addEventListener('input', () => { leadsPage = 1; visitorsPage = 1; applySearch(); });
@@ -3218,6 +3260,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       const days = seoDaysSel ? seoDaysSel.value : '120';
       if (!force && seoLoadedFor === days && seoData) return;
       seoLoadedFor = days;
+      const ticket = (loadSeo.ticket = (loadSeo.ticket || 0) + 1);
       seoContainer.className = 'loading';
       seoContainer.textContent = 'Loading Search Console data…';
       try {
@@ -3232,14 +3275,29 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           return;
         }
         const json = await resp.json().catch(() => ({}));
+        if (ticket !== loadSeo.ticket) return; // a newer window choice is already loading
         if (!resp.ok || json.success !== true) {
           seoContainer.className = 'empty';
           seoContainer.textContent = `Search Console data could not be loaded${json.error ? `: ${json.error}` : ''}.`;
           seoLoadedFor = '';
           return;
         }
+        // If only the daily totals failed, keywords and pages can still show: take the latest day from them.
+        if (!json.max_data_date) {
+          const dayOf = r => r && (r.d || r.date);
+          const latest = [...(json.keywords || []), ...(json.pages || []), ...(json.keyword_urls || [])].map(dayOf).filter(Boolean).sort().pop();
+          if (latest) json.max_data_date = latest;
+        }
+        const hasAny = ['daily', 'keywords', 'pages'].some(k => Array.isArray(json[k]) && json[k].length);
+        if (!hasAny || !json.max_data_date) {
+          seoContainer.className = 'empty';
+          seoContainer.textContent = 'Search Console has no data for this window yet.';
+          seoLoadedFor = '';
+          return;
+        }
         seoData = json;
         seoContainer.className = '';
+        noteSaved(resp);
         renderSeo();
       } catch (err) {
         seoContainer.className = 'empty';
@@ -3389,16 +3447,19 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       if (afterDays < 1) return `<div class="seo-note">#${change.n} went live ${esc(change.date)}. Google has no data after that day yet (it lags about 2 days).</div>`;
       const aFrom = seoAddDays(change.date, 1), aTo = seoAddDays(change.date, afterDays);
       const bTo = seoAddDays(change.date, -1), bFrom = seoAddDays(change.date, -afterDays);
+      const early = afterDays < 7;
+      const tone = (html) => (early ? html.replace(/seo-(up|down)/g, 'seo-flat') : html);
       const box = (title, rows) => {
         const b = seoAgg(seoIn(rows, bFrom, bTo)), a = seoAgg(seoIn(rows, aFrom, aTo));
         return `<div class="seo-ba-box"><h3>${title}</h3>
           <table class="seo-table"><thead><tr><th></th><th class="num">Before</th><th class="num">After</th><th class="num">Change</th></tr></thead><tbody>
-          <tr><td>Clicks</td><td class="num">${fmtNum(b.clicks)}</td><td class="num">${fmtNum(a.clicks)}</td><td class="num">${seoPctDelta(b.clicks, a.clicks)}</td></tr>
-          <tr><td>Impressions</td><td class="num">${fmtNum(b.impressions)}</td><td class="num">${fmtNum(a.impressions)}</td><td class="num">${seoPctDelta(b.impressions, a.impressions)}</td></tr>
-          <tr><td>Avg position</td><td class="num">${seoFmtPos(b.position)}</td><td class="num">${seoFmtPos(a.position)}</td><td class="num">${seoPosDelta(b.position, a.position)}</td></tr>
+          <tr><td>Clicks</td><td class="num">${fmtNum(b.clicks)}</td><td class="num">${fmtNum(a.clicks)}</td><td class="num">${tone(seoPctDelta(b.clicks, a.clicks))}</td></tr>
+          <tr><td>Impressions</td><td class="num">${fmtNum(b.impressions)}</td><td class="num">${fmtNum(a.impressions)}</td><td class="num">${tone(seoPctDelta(b.impressions, a.impressions))}</td></tr>
+          <tr><td>Avg position</td><td class="num">${seoFmtPos(b.position)}</td><td class="num">${seoFmtPos(a.position)}</td><td class="num">${tone(seoPosDelta(b.position, a.position))}</td></tr>
           </tbody></table></div>`;
       };
-      let html = `<div class="seo-ba">${box('Whole site', seoData.daily || [])}`;
+      let html = early ? `<div class="sc-alert" style="margin:8px 0 0">Too early to judge: only ${afterDays} day${afterDays === 1 ? '' : 's'} of Google data since this went live. Give it at least a week.</div>` : '';
+      html += `<div class="seo-ba">${box('Whole site', seoData.daily || [])}`;
       const paths = Array.isArray(change.pages) ? change.pages : [];
       if (paths.length) {
         const rows = (seoData.pages || []).filter(r => paths.includes(seoPath(r.url)));
@@ -3458,7 +3519,8 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
 
       // Top pages: last 7 vs prior 7 days.
       const byUrl = new Map();
-      for (const r of seoData.pages || []) { if (!byUrl.has(r.url)) byUrl.set(r.url, []); byUrl.get(r.url).push(r); }
+      // Google reports jump links (#section) and ?query variants as separate URLs; count them under one page.
+      for (const r of seoData.pages || []) { const k = seoPath(r.url); if (!byUrl.has(k)) byUrl.set(k, []); byUrl.get(k).push(r); }
       const pageStats = [...byUrl].map(([url, rs]) => ({
         url, last28: seoAgg(seoIn(rs, seoAddDays(max, -27), max)),
         last7: seoAgg(seoIn(rs, seoAddDays(max, -6), max)), prior7: seoAgg(seoIn(rs, seoAddDays(max, -13), seoAddDays(max, -7))),
@@ -3487,9 +3549,9 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         </div>
         <div class="seo-card">
           <h2>What changed, and what happened after</h2>
-          <p class="seo-sub">Every ship on record (src/data/site-changes.mjs). Click a row to compare equal windows before and after it.</p>
+          <p class="seo-sub">Every website change on record. Click a row to compare equal windows before and after it.</p>
           <div id="seo-ba">${sel ? `<h3 style="margin:4px 0 0;font-size:0.9rem;color:#16335c">#${sel.n} ${esc(sel.label)}</h3>${seoBeforeAfter(sel)}` : '<div class="seo-note">Pick a change below or a numbered marker above.</div>'}</div>
-          <div class="table-wrap" style="margin:12px 0 0"><table class="seo-table"><thead><tr><th>#</th><th class="num">Live</th><th>Change</th><th>Kind</th><th>Pages</th><th>Ref</th></tr></thead><tbody>${changeRows}</tbody></table></div>
+          <div class="table-wrap" style="margin:12px 0 0"><table class="seo-table"><thead><tr><th>#</th><th class="num">Live</th><th>Change</th><th>Kind</th><th>Pages</th><th>Record</th></tr></thead><tbody>${changeRows}</tbody></table></div>
         </div>
         <div class="seo-card">
           <h2>Keyword positions</h2>
@@ -3509,7 +3571,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         </div>
         <div class="seo-card">
           <h2>Bing AI citations</h2>
-          <p class="seo-sub">How often Copilot and Bing AI answers cite the site. Bing has no API for this yet, so the weekly ranking check copies it from Bing Webmaster Tools into src/data/site-changes.mjs.</p>
+          <p class="seo-sub">How often Copilot and Bing AI answers cite the site. Bing has no API for this yet, so the weekly ranking check copies it from Bing Webmaster Tools each week. "-" means that number wasn't recorded that week.</p>
           <table class="seo-table"><thead><tr><th>Week of</th><th class="num">Citations (3 months)</th><th class="num">Cited pages / day</th><th>Note</th></tr></thead><tbody>${bing || '<tr><td colspan="4" class="seo-flat">No entries yet.</td></tr>'}</tbody></table>
         </div>`;
       seoWireCharts(dates, { clicks, impr, pos });
