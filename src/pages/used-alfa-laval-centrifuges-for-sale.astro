@@ -39,7 +39,7 @@ const faqItems = [
   },
   {
     question: 'How much does a used Alfa Laval centrifuge cost?',
-    answer: 'Each unit is quoted for the application. As published anchors: the smallest manual-clean skid (Alfa Laval MAB 103) with controls and pumps starts around the mid $30Ks, complete plug-and-play self-cleaning modules start in the low $40Ks, EXW Warren MI, a standalone reconditioned decanter with a loose control panel starts in the mid to upper $40Ks, and systems with full stainless steel wetted parts start around the mid $60Ks.',
+    answer: 'Pricing is quoted per application. Each unit is quoted for the machine, its condition, the skid scope and the delivery terms. Request a quote.',
   },
   {
     question: 'Which used Alfa Laval models do buyers ask for most?',
@@ -119,7 +119,7 @@ const toc = [
   { id: 'models', label: 'Models available' },
   { id: 'applications', label: 'Applications' },
   { id: 'how-to-choose', label: 'Choosing by fluid and flow rate' },
-  { id: 'price', label: 'Price guidance' },
+  { id: 'price', label: 'Pricing' },
   { id: 'faq', label: 'FAQ' },
 ];
 
@@ -262,7 +262,7 @@ const labelClass = 'block text-xs font-bold text-navy uppercase tracking-wide mb
         <tr><th scope="row" class="text-left align-top font-semibold text-navy px-4 py-2.5">Stock</th><td class="px-4 py-2.5 text-text">150+ centrifuges in Warren, MI. Exact model availability is confirmed with each quote.</td></tr>
         <tr><th scope="row" class="text-left align-top font-semibold text-navy px-4 py-2.5">Lead time</th><td class="px-4 py-2.5 text-text">A bare reconditioned centrifuge of the very small sizes, such as the MAB 103 or MAB 104, takes 4 to 8 weeks. A module involves fabrication, painting, controls and pumps, so a module takes 8 weeks and over. A self-cleaning module such as the DMPX-014 takes 12 to 20 weeks.</td></tr>
         <tr><th scope="row" class="text-left align-top font-semibold text-navy px-4 py-2.5">Supplied as</th><td class="px-4 py-2.5 text-text">Complete skid with pumps, heater and PLC controls, or bare centrifuge.</td></tr>
-        <tr><th scope="row" class="text-left align-top font-semibold text-navy px-4 py-2.5">Price</th><td class="px-4 py-2.5 text-text">Quoted per unit. Skids start around the mid $30Ks; see <a href="#price" class={linkClass}>price guidance</a>.</td></tr>
+        <tr><th scope="row" class="text-left align-top font-semibold text-navy px-4 py-2.5">Price</th><td class="px-4 py-2.5 text-text">Quoted per unit and application; see <a href="#price" class={linkClass}>pricing</a>.</td></tr>
         <tr><th scope="row" class="text-left align-top font-semibold text-navy px-4 py-2.5">Contact</th><td class="px-4 py-2.5 text-text"><a href="tel:+12485222573" class={linkClass}>(248) 522-2573</a> or <a href="mailto:sales@dolphincentrifuge.com" class={linkClass}>sales@dolphincentrifuge.com</a>. Reply within a few business days.</td></tr>
       </tbody>
     </table>
@@ -371,10 +371,10 @@ const labelClass = 'block text-xs font-bold text-navy uppercase tracking-wide mb
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-100">
-        <tr><td class="px-4 py-2.5">Very high ($20 - $25+/gal)</td><td class="px-4 py-2.5">Turbine / hydraulic lube oil</td><td class="px-4 py-2.5">Smallest manual-clean skid (~mid $30Ks)</td></tr>
-        <tr><td class="px-4 py-2.5">High ($3 - $5/gal)</td><td class="px-4 py-2.5">Clean diesel, fuel polishing</td><td class="px-4 py-2.5">Smallest manual-clean skid (~mid $30Ks)</td></tr>
-        <tr><td class="px-4 py-2.5">Mid ($1.50 - $3/gal)</td><td class="px-4 py-2.5">WVO / UCO / yellow grease</td><td class="px-4 py-2.5">Self-cleaning disc stack (from the low $40Ks)</td></tr>
-        <tr><td class="px-4 py-2.5">Low (~$0.05 - $0.15/gal net)</td><td class="px-4 py-2.5">Marginal used oil, wastewater</td><td class="px-4 py-2.5">Self-cleaning disc stack (from the low $40Ks)</td></tr>
+        <tr><td class="px-4 py-2.5">Very high ($20 - $25+/gal)</td><td class="px-4 py-2.5">Turbine / hydraulic lube oil</td><td class="px-4 py-2.5">Smallest manual-clean skid</td></tr>
+        <tr><td class="px-4 py-2.5">High ($3 - $5/gal)</td><td class="px-4 py-2.5">Clean diesel, fuel polishing</td><td class="px-4 py-2.5">Smallest manual-clean skid</td></tr>
+        <tr><td class="px-4 py-2.5">Mid ($1.50 - $3/gal)</td><td class="px-4 py-2.5">WVO / UCO / yellow grease</td><td class="px-4 py-2.5">Self-cleaning disc stack</td></tr>
+        <tr><td class="px-4 py-2.5">Low (~$0.05 - $0.15/gal net)</td><td class="px-4 py-2.5">Marginal used oil, wastewater</td><td class="px-4 py-2.5">Self-cleaning disc stack</td></tr>
       </tbody>
     </table>
   </div>
@@ -382,13 +382,8 @@ const labelClass = 'block text-xs font-bold text-navy uppercase tracking-wide mb
     Not sure? Our paid <a href="/industrial-centrifuge-sample-testing/">sample testing service</a> runs your fluid through the right centrifuge before you buy. The <a href="/picking-the-right-industrial-centrifuge/">centrifuge selection guide</a> covers the rest.
   </p>
 
-  <h2 id="price">Price guidance</h2>
-  <p>{usedOffer.priceGuidance.basis} Published starting points:</p>
-  <ul>
-    {usedOffer.priceGuidance.anchors.map((anchor) => (
-      <li>{anchor.item}: {anchor.from}.</li>
-    ))}
-  </ul>
+  <h2 id="price">Pricing</h2>
+  <p>Pricing is quoted per application. <a href="/contact-for-alfa-laval-centrifuges/" class={linkClass}>Request a quote</a>.</p>
   <p>Your quote states the machine, its condition, the skid scope, the 6-month mechanical warranty and the delivery terms.</p>
 
   <div class="bg-navy/5 border-l-4 border-gold rounded-r-lg p-5 my-8 not-prose">

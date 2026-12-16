@@ -50,6 +50,8 @@ test('offer record states no per-model counts or exact prices', () => {
   assert.equal(record.page, `https://dolphincentrifuge.com${USED_PAGE_PATH}`);
   assert.equal(record.inventory.perModelCountsPublished, false);
   assert.match(record.priceGuidance.basis, /Quoted per unit/);
+  assert.equal(record.priceGuidance.anchors, undefined, 'owner ruling 2026-12-12: no price anchors');
+  assert.doesNotMatch(JSON.stringify(record), /\$\s?\d|\bEXW\b|Exact prices/);
   assert.doesNotMatch(JSON.stringify(record), /—/, 'no em dashes in customer-facing copy');
 });
 
