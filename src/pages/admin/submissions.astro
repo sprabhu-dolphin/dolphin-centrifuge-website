@@ -2835,7 +2835,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         identity_confidence: 'manual-confirmed',
         notes: notesInput ? notesInput.value.trim() : '',
         alert_enabled: alertInput ? alertInput.checked : false,
-        alert_email: emailInput ? emailInput.value.trim() : 'sales@dolphincentrifuge.com',
+        alert_email: emailInput ? emailInput.value.trim() : '',
       };
 
       button.disabled = true;
@@ -2912,7 +2912,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
         identity_confidence: 'manual-quick',
         notes: existing.notes || '',
         alert_enabled: existing.alert_enabled ? true : false,
-        alert_email: existing.alert_email || 'sales@dolphincentrifuge.com',
+        alert_email: existing.alert_email || '',
       };
       try {
         const resp = await fetch(`${WORKER_URL}/admin/visitors/${encodeURIComponent(visitorId)}`, {
@@ -3803,7 +3803,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       const contactPhoneValue = record.visitor_contact_phone || record.contact_phone || '';
       const notesValue = record.visitor_notes || record.notes || '';
       const alertEnabled = Number(record.visitor_alert_enabled || record.alert_enabled || 0);
-      const alertEmail = record.visitor_alert_email || record.alert_email || 'sales@dolphincentrifuge.com';
+      const alertEmail = String(record.visitor_alert_email || record.alert_email || '').replace(/^sales@dolphincentrifuge\.com$/i, '');
       return `
         <div class="visitor-label-box" data-visitor-box="${esc(visitorId)}">
           ${attribLine('Label', labelValue ? esc(labelValue) : '<span class="attrib-muted">Unlabeled</span>')}
@@ -3819,7 +3819,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
             <input type="checkbox" data-visitor-alert="${esc(visitorId)}" ${alertEnabled ? 'checked' : ''} />
             <span>Email me when this visitor returns</span>
           </label>
-          <input type="email" data-visitor-email="${esc(visitorId)}" value="${esc(alertEmail)}" placeholder="sales@dolphincentrifuge.com" />
+          <input type="email" data-visitor-email="${esc(visitorId)}" value="${esc(alertEmail)}" placeholder="Blank = Dan and Sanjay" />
           <button class="visitor-save-btn" data-save-visitor-id="${esc(visitorId)}">Save Visitor</button>
           <span class="visitor-save-status" data-visitor-status="${esc(visitorId)}"></span>
         </div>
@@ -3858,7 +3858,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
       const identityConfidenceValue = record.visitor_identity_confidence || '';
       const notesValue = record.visitor_notes || '';
       const alertEnabled = Number(record.visitor_alert_enabled || 0);
-      const alertEmail = record.visitor_alert_email || 'sales@dolphincentrifuge.com';
+      const alertEmail = String(record.visitor_alert_email || '').replace(/^sales@dolphincentrifuge\.com$/i, '') || 'Dan and Sanjay';
       const hasContext = record.visitor_ip
         || userAgent
         || location
