@@ -1930,6 +1930,32 @@ function truthyParam(value) {
   return /^(1|true|yes|send)$/i.test(String(value || '').trim());
 }
 
+// Entry and exit pages in one statement. Before 2026-12-16 these were two window-function scans, each reading
+// every pageview in the range. Now one grouped pass over the covering index finds each session's first and last
+// pageview: the key is created_at, then the id (char(1) keeps a shorter timestamp first; ids are unique, so the page
+// never decides the order), then the page itself, cut back out after the id. No extra lookups. Same numbers as before.
+export const PAGES_ENTRY_EXIT_SQL = (where) => `WITH s AS MATERIALIZED (
+    SELECT COUNT(*) AS n,
+      MIN(created_at || char(1) || printf('%020d', id) || char(1) || page_path) AS fk,
+      MAX(created_at || char(1) || printf('%020d', id) || char(1) || page_path) AS lk
+    FROM visitor_events WHERE ${where}
+    GROUP BY session_id
+  )
+  SELECT 'entry' AS kind, substr(fk, instr(fk, char(1)) + 22) AS page, COUNT(*) AS sessions,
+         SUM(CASE WHEN n = 1 THEN 1 ELSE 0 END) AS bounced
+  FROM s GROUP BY page
+  UNION ALL
+  SELECT 'exit' AS kind, substr(lk, instr(lk, char(1)) + 22) AS page, COUNT(*) AS sessions, 0 AS bounced
+  FROM s GROUP BY page`;
+
+// Top 50 of each list, most sessions first (a few hundred pages at most, so this is cheap).
+export function splitEntryExit(rows) {
+  const byDesc = (a, b) => (b.sessions - a.sessions) || (a.page < b.page ? -1 : a.page > b.page ? 1 : 0);
+  const entry = rows.filter(r => r.kind === 'entry').map(r => ({ page: r.page, sessions: Number(r.sessions), bounced: Number(r.bounced) })).sort(byDesc).slice(0, 50);
+  const exit = rows.filter(r => r.kind === 'exit').map(r => ({ page: r.page, sessions: Number(r.sessions) })).sort(byDesc).slice(0, 50);
+  return { entry, exit };
+}
+
 async function handleAdminPages(request, env) {
   if (!(await isAdminAuthorized(request, env))) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
@@ -1942,7 +1968,7 @@ async function handleAdminPages(request, env) {
     const where = `event_type = 'pageview'${f.clause}`;
     const tolerate = (e) => { if (!isMissingColumnError(e) && !isMissingTableError(e)) throw e; };
 
-    // Top pages — by sessions touching the page.
+    // Top pages: by sessions touching the page.
     try {
       const r = await env.DB.prepare(
         `SELECT page_path AS page, COUNT(*) AS pageviews, COUNT(DISTINCT session_id) AS sessions
@@ -1952,36 +1978,10 @@ async function handleAdminPages(request, env) {
       out.top = r.results || [];
     } catch (e) { tolerate(e); }
 
-    // Entry pages (first pageview per session) + bounce (single-pageview sessions).
+    // Entry pages (first pageview per session, bounces = single-pageview sessions) and exit pages (last pageview).
     try {
-      const r = await env.DB.prepare(
-        `WITH ranked AS (
-           SELECT session_id, page_path,
-             COUNT(*) OVER (PARTITION BY session_id) AS pv_count,
-             ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at ASC, id ASC) AS rn
-           FROM visitor_events WHERE ${where}
-         )
-         SELECT page_path AS page, COUNT(*) AS sessions,
-                SUM(CASE WHEN pv_count = 1 THEN 1 ELSE 0 END) AS bounced
-         FROM ranked WHERE rn = 1
-         GROUP BY page_path ORDER BY sessions DESC LIMIT 50`
-      ).bind(...f.binds).all();
-      out.entry = r.results || [];
-    } catch (e) { tolerate(e); }
-
-    // Exit pages (last pageview per session).
-    try {
-      const r = await env.DB.prepare(
-        `WITH ranked AS (
-           SELECT session_id, page_path,
-             ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) AS rn
-           FROM visitor_events WHERE ${where}
-         )
-         SELECT page_path AS page, COUNT(*) AS sessions
-         FROM ranked WHERE rn = 1
-         GROUP BY page_path ORDER BY sessions DESC LIMIT 50`
-      ).bind(...f.binds).all();
-      out.exit = r.results || [];
+      const r = await env.DB.prepare(PAGES_ENTRY_EXIT_SQL(where)).bind(...f.binds).all();
+      Object.assign(out, splitEntryExit(r.results || []));
     } catch (e) { tolerate(e); }
 
     return new Response(JSON.stringify(out), { status: 200, headers: CORS_HEADERS });
