@@ -3476,6 +3476,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
 
       const pulled = seoData.pulled_at ? new Date(seoData.pulled_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
       seoContainer.innerHTML = `
+        ${Array.isArray(seoData.errors) && seoData.errors.length ? `<div class="sc-alert">Part of the Search Console data did not load: ${seoData.errors.map(esc).join(' | ')}</div>` : ''}
         <div class="seo-note" style="margin:0 0 10px">Google data through <strong>${esc(seoFmtDay(max))}</strong> (Google runs about 2 days behind)${pulled ? `, last export ${esc(pulled)}` : ''}. ${inWindow.length} change${inWindow.length === 1 ? '' : 's'} in this window.</div>
         <div class="seo-card">
           <h2>Google trend with ship dates</h2>
