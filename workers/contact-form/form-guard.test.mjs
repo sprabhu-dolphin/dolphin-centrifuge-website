@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { takeFormStoreSlot, takeNotSavedEmailSlot, takeDailySlot } from './form-guard.js';
+import { takeFormStoreSlot, takeDailySlot, FORM_STORE_DAILY_DEFAULT } from './form-guard.js';
+import * as formGuard from './form-guard.js';
 import { guardedFetch } from './index.js';
 
 function meterDb() {
@@ -24,21 +25,15 @@ test('stored form posts: the 3rd post of a cap of 2 is refused; the next day sta
   assert.equal(await takeFormStoreSlot(env, Date.UTC(2026, 11, 5, 0, 1)), 'ok');
 });
 
-test('NOT SAVED emails: capped, then exactly one summary a day, never a second', async () => {
-  const { binding } = meterDb(); const env = { DB: binding, FORM_NOTSAVED_EMAIL_DAILY: '2' };
-  const t = Date.UTC(2026, 11, 4, 12);
-  assert.deepEqual(await takeNotSavedEmailSlot(env, t), { send: true, summary: false });
-  assert.deepEqual(await takeNotSavedEmailSlot(env, t), { send: true, summary: false });
-  assert.deepEqual(await takeNotSavedEmailSlot(env, t), { send: false, summary: true });
-  assert.deepEqual(await takeNotSavedEmailSlot(env, t), { send: false, summary: false });
-  assert.deepEqual(await takeNotSavedEmailSlot(env, t + 86400000), { send: true, summary: false });
+test('owner ruling 2026-12-16: stored-post default is 2,000 and there is no NOT SAVED email cap left to trip', () => {
+  assert.equal(FORM_STORE_DAILY_DEFAULT, 2000);
+  assert.equal('takeNotSavedEmailSlot' in formGuard, false);
+  assert.equal('FORM_NOTSAVED_EMAIL_DAILY_DEFAULT' in formGuard, false);
 });
 
-test('if D1 cannot count: the owner email is still sent (fail open), storing is not attempted as "ok"', async () => {
+test('if D1 cannot count, the store slot answers unknown (the Worker then still tries to store)', async () => {
   const broken = { prepare: () => ({ bind: () => ({ all: async () => { throw new Error('D1 down'); } }) }) };
-  const env = { DB: broken };
-  assert.deepEqual(await takeNotSavedEmailSlot(env), { send: true, summary: false });
-  assert.equal(await takeDailySlot(env, 'form', 5), 'unknown');
+  assert.equal(await takeDailySlot({ DB: broken }, 'form', 5), 'unknown');
 });
 
 test('read share: once used up the dashboard still answers (owner order 2026-12-16), beacons answer 200 recorded:false, nothing throws', async () => {

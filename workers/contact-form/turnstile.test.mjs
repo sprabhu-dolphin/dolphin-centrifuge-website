@@ -55,25 +55,28 @@ const contactLead = {
   phone: '5550001111', contact_method: 'email', country: 'US', us_state: 'MI', fluid_type: 'Oil', centrifuge_condition: 'remanufactured_ok',
 };
 const partsLead = { customer: { name: 'Test Lead', company: 'Example Co', email: 'lead@example.com', phone: '5550001111' }, parts: [{ part_number: '123', description: 'Seal kit', quantity: 1 }] };
-function leadDb() {
+function leadDb({ storeFull = false, failInsert = false } = {}) {
   const writes = [];
   const stmt = (sql, values = []) => ({
     bind: (...v) => stmt(sql, v),
-    all: async () => ({ results: /INSERT INTO usage_meter/.test(sql) ? [{ rows_written: 1 }] : [], meta: { rows_read: 0 } }),
+    all: async () => ({ results: /INSERT INTO usage_meter/.test(sql) && !(storeFull && values[1] === 'form') ? [{ rows_written: 1 }] : [], meta: { rows_read: 0 } }),
     first: async () => null,
-    run: async () => { writes.push({ sql, values }); return { success: true, meta: { last_row_id: 42 } }; },
+    run: async () => {
+      writes.push({ sql, values });
+      if (failInsert && /INSERT INTO submissions/.test(sql)) throw new Error('D1 refused');
+      return { success: true, meta: { last_row_id: 42 } };
+    },
   });
   return { writes, prepare: (sql) => stmt(sql) };
 }
-async function postLead(t, path, token, siteverify) {
+async function postLead(t, path, token, siteverify, { extra = {}, db = leadDb(), resendStatus = 200 } = {}) {
   const mails = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (String(url).includes('challenges.cloudflare.com')) return siteverify();
-    if (String(url).includes('api.resend.com')) mails.push(JSON.parse(options.body));
+    if (String(url).includes('api.resend.com')) { mails.push(JSON.parse(options.body)); return new Response('{}', { status: resendStatus }); }
     return new Response('{}');
   });
-  const db = leadDb();
-  const body = path === '/parts' ? { ...partsLead } : { ...contactLead };
+  const body = path === '/parts' ? { ...partsLead, ...extra } : { ...contactLead, ...extra };
   if (token !== undefined) body['cf-turnstile-response'] = token;
   const original = console.error; console.error = () => {};
   try {
@@ -135,4 +138,46 @@ test('a Siteverify outage never loses the request: saved and emailed, marked SUS
       assert.ok(mails.some((m) => /^SUSPECT \(security check could not run\) \| /.test(m.subject)));
     }
   }
+});
+
+const passed = (action) => async () => Response.json({ success: true, hostname: 'dolphincentrifuge.com', action });
+
+test('a filled hidden spam-trap field never throws a request away: saved and emailed, marked SUSPECT', async (t) => {
+  for (const [path, action] of [['/', 'contact'], ['/parts', 'parts_rfq']]) {
+    const { response, json, db, mails } = await postLead(t, path, 'good', passed(action), { extra: { 'bot-field': 'x' } });
+    assert.equal(response.status, 200);
+    assert.equal(json.suspect, true, 'the page is told so it does not count a conversion');
+    assert.equal(db.writes.filter((w) => /INSERT INTO submissions/.test(w.sql)).length, 1);
+    assert.ok(mails.some((m) => /^SUSPECT \(hidden spam-trap field was filled\) \| /.test(m.subject)));
+  }
+});
+
+test('a normal lead is not marked suspect in the answer to the page', async (t) => {
+  const { json } = await postLead(t, '/', 'good', passed('contact'));
+  assert.equal(json.success, true);
+  assert.equal('suspect' in json, false);
+});
+
+test('past the daily store count, or when D1 refuses, every request is still emailed (no NOT SAVED email cap)', async (t) => {
+  for (const options of [{ storeFull: true }, { failInsert: true }]) {
+    for (const [path, action] of [['/', 'contact'], ['/parts', 'parts_rfq']]) {
+      for (let i = 0; i < 3; i++) {
+        const db = leadDb(options);
+        const { response, json, mails } = await postLead(t, path, 'good', passed(action), { db, extra: { 'bot-field': i === 2 ? 'x' : '' } });
+        assert.equal(response.status, 200, JSON.stringify(options) + path);
+        assert.equal(json.success, true);
+        assert.ok(mails.some((m) => /NOT SAVED TO DASHBOARD/.test(m.subject)));
+      }
+    }
+  }
+});
+
+test('a SUSPECT note survives an email failure: the row says EMAIL NOT SENT first, then keeps the SUSPECT note', async (t) => {
+  const { response, db } = await postLead(t, '/', undefined, async () => Response.json({ success: false }), { resendStatus: 503 });
+  assert.equal(response.status, 200);
+  const notes = db.writes.filter((w) => /UPDATE submissions SET admin_notes/.test(w.sql));
+  assert.match(notes[0].values[0], /^SUSPECT/);
+  const last = notes[notes.length - 1];
+  assert.match(last.values[0], /^EMAIL NOT SENT/);
+  assert.match(last.sql, /\|\| CASE WHEN COALESCE\(admin_notes, ''\) = '' THEN '' ELSE ' \| ' \|\| admin_notes END/);
 });

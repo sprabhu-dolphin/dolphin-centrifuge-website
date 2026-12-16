@@ -1,67 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import worker from './workers/contact-form/index.js';
+import * as beaconGuard from './workers/contact-form/beacon-guard.js';
 import {
-  BEACON_MAX_BODY_BYTES, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR, checkBeaconRequest, isAllowedBeaconOrigin,
-  isWellFormedVisitorId, looksLikeBot, reserveDailyRows, utcDay, BEACON_DAILY_ROWS_DEFAULT, BEACON_ADDRESS_ROWS_DEFAULT,
-  beaconAddressKind, readBeaconBody, reserveBeaconRows, resetBeaconAlertCache,
+  BEACON_MAX_BODY_BYTES, checkBeaconRequest, isAllowedBeaconOrigin, isWellFormedVisitorId, looksLikeBot, readBeaconBody,
 } from './workers/contact-form/beacon-guard.js';
 
-const METER_SQL = readFileSync(new URL('./workers/contact-form/schema-usage-meter-v1.sql', import.meta.url), 'utf8');
 const browserHeaders = { 'Content-Type': 'text/plain', Origin: 'https://dolphincentrifuge.com', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36' };
 
-// A D1-shaped wrapper over a real SQLite database, so the meter statement runs exactly as it will in D1.
-function sqliteD1(db, log = []) {
-  return {
-    log,
-    prepare(sql) {
-      return {
-        bind(...values) { this.values = values; return this; },
-        all: async function () { log.push(sql); return { results: db.prepare(sql).all(...(this.values || [])), success: true }; },
-        first: async function () { log.push(sql); return db.prepare(sql).get(...(this.values || [])) ?? null; },
-        run: async function () { log.push(sql); const r = db.prepare(sql).run(...(this.values || [])); return { success: true, meta: { last_row_id: Number(r.lastInsertRowid) } }; },
-      };
-    },
-  };
-}
-function meterDb() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(METER_SQL);
-  return db;
-}
 
-test('daily meter stops exactly at the budget and a refused beacon writes nothing', async () => {
-  const db = meterDb();
-  const env = { DB: sqliteD1(db) };
-  const results = [];
-  for (let i = 0; i < 5; i++) results.push(await reserveDailyRows(env, 'beacon', ROWS_NEW_VISITOR, 30));
-  assert.deepEqual(results, [true, true, false, false, false]); // 12 + 12 = 24; a third 12 would pass 30
-  assert.equal(db.prepare('SELECT rows_written, requests FROM usage_meter').get().rows_written, 24);
-  assert.equal(db.prepare('SELECT requests FROM usage_meter').get().requests, 2);
-  assert.equal(await reserveDailyRows(env, 'beacon', ROWS_KNOWN_VISITOR, 30), false); // 24 + 7 = 31 > 30
-  assert.equal(await reserveDailyRows(env, 'beacon', 6, 30), true); // 24 + 6 = 30 fits exactly
-});
 
-test('daily meter starts over each UTC day and keeps kinds apart', async () => {
-  const db = meterDb();
-  const env = { DB: sqliteD1(db) };
-  const day1 = Date.parse('2026-12-04T23:59:00Z');
-  const day2 = Date.parse('2026-12-05T00:01:00Z');
-  assert.equal(await reserveDailyRows(env, 'beacon', 12, 12, day1), true);
-  assert.equal(await reserveDailyRows(env, 'beacon', 12, 12, day1), false);
-  assert.equal(await reserveDailyRows(env, 'beacon', 12, 12, day2), true);
-  assert.equal(await reserveDailyRows(env, 'beacon-alert', 1, 1, day1), true);
-  assert.equal(utcDay(day2), '2026-12-05');
-});
 
-test('meter fails closed when D1 cannot answer', async () => {
-  const env = { DB: { prepare() { return { bind() { return this; }, all: async () => { throw new Error('D1 refused'); } }; } } };
-  const original = console.error; console.error = () => {};
-  try { assert.equal(await reserveDailyRows(env, 'beacon', 12, 100), false); } finally { console.error = original; }
-  assert.equal(await reserveDailyRows({}, 'beacon', 12, 100), false);
-});
 
 test('origin, bot, size and visitor id checks', async () => {
   const req = (headers, extra = {}) => Object.assign(new Request('https://worker.example/track/pageview', { method: 'POST', headers, body: '{}' }), extra);
@@ -193,7 +142,7 @@ async function submitLead(db, { emailOk = true, mcp = false, env = {}, extraHead
   } finally { globalThis.fetch = originalFetch; console.error = originalError; }
 }
 
-test('a real lead is stored and emailed even when the beacon budget is spent', async () => {
+test('a real lead is stored and emailed and touches no beacon bookkeeping', async () => {
   const db = recordingDb({ meterAllows: false });
   const { response, body, sent } = await submitLead(db);
   assert.equal(response.status, 200);
@@ -272,106 +221,13 @@ test('MCP quote count unavailable (D1 cannot count): the quote is still saved an
   } finally { console.error = original; }
 });
 
-// ── Round 4 job B: per-address share, 9,000 shared default, one alert email a day ──
-test('shared beacon default is 9,000 rows and one address may use 1,000 of them', () => {
-  assert.equal(BEACON_DAILY_ROWS_DEFAULT, 9000);
-  assert.equal(BEACON_ADDRESS_ROWS_DEFAULT, 1000);
-});
 
 const fromAddress = (ip) => new Request('https://worker.example/track/pageview', { method: 'POST', headers: ip ? { 'CF-Connecting-IP': ip } : {} });
 
-test('address kind is a 12-hex hash of the address, never the address itself', async () => {
-  const kind = await beaconAddressKind(fromAddress('203.0.113.9'));
-  assert.match(kind, /^beacon:[0-9a-f]{12}$/);
-  assert.equal(kind, await beaconAddressKind(fromAddress('203.0.113.9')));
-  assert.notEqual(kind, await beaconAddressKind(fromAddress('203.0.113.10')));
-  assert.equal(await beaconAddressKind(fromAddress('')), 'beacon:unknown');
-});
 
-test('per-address share refuses one address while the shared budget has room, and never charges the shared bucket', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const env = { DB: sqliteD1(db), BEACON_ADDRESS_ROWS_WRITTEN: '30' };
-  const results = [];
-  for (let i = 0; i < 4; i++) results.push(await reserveBeaconRows(env, fromAddress('203.0.113.9'), 12));
-  assert.deepEqual(results.map((r) => r.ok ? 'ok' : r.reason), ['ok', 'ok', 'address_budget', 'address_budget']);
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 24);
-  // Another address still gets in: the shared bucket (9,000) has plenty of room.
-  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.7'), 12)).ok, true);
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 36);
-  // At most one extra usage_meter row per address, plus the shared row.
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM usage_meter').get().n, 3);
-});
 
-test('exhausted shared budget marks the alert exactly once a day, even across isolates', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const env = { DB: sqliteD1(db), BEACON_DAILY_ROWS_WRITTEN: '12' };
-  assert.equal((await reserveBeaconRows(env, fromAddress('203.0.113.9'), 12)).ok, true);
-  const first = await reserveBeaconRows(env, fromAddress('198.51.100.7'), 12);
-  assert.deepEqual(first, { ok: false, reason: 'daily_budget', firstToday: true });
-  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.8'), 12)).firstToday, false);
-  resetBeaconAlertCache(); // a fresh isolate: the D1 marker still says "already sent"
-  assert.equal((await reserveBeaconRows(env, fromAddress('198.51.100.9'), 12)).firstToday, false);
-  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind = 'beacon-budget-alert'`).get().n, 1);
-});
 
-test('shared budget spent: beacons from 1,000 new addresses write no meter rows', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const writes = [];
-  const inner = sqliteD1(db);
-  const env = {
-    BEACON_DAILY_ROWS_WRITTEN: '12',
-    DB: {
-      prepare(sql) {
-        const stmt = inner.prepare(sql);
-        const bind = stmt.bind.bind(stmt);
-        stmt.bind = (...values) => { if (/^\s*(INSERT|UPDATE)/i.test(sql)) writes.push(values); return bind(...values); };
-        return stmt;
-      },
-    },
-  };
-  assert.equal((await reserveBeaconRows(env, fromAddress('10.0.0.1'), 12)).ok, true);
-  writes.length = 0;
-  for (let i = 0; i < 1000; i++) {
-    const result = await reserveBeaconRows(env, fromAddress(`192.0.2.${i % 250}.${i}`), 12);
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, 'daily_budget');
-  }
-  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM usage_meter WHERE kind LIKE 'beacon:%'`).get().n, 1);
-  const kinds = db.prepare(`SELECT kind FROM usage_meter WHERE kind NOT LIKE 'beacon:%' ORDER BY kind`).all().map((r) => r.kind);
-  assert.ok(kinds.every((k) => k === 'beacon' || k === 'beacon-budget-alert') && kinds.includes('beacon'));
-  assert.equal(writes.filter((values) => values.some((v) => /^beacon:[0-9a-f]{12}$/.test(String(v)))).length, 0);
-});
 
-test('address share lost to a concurrent beacon gives the shared rows back', async () => {
-  resetBeaconAlertCache();
-  const db = meterDb();
-  const request = fromAddress('203.0.113.9');
-  const kind = await beaconAddressKind(request);
-  const inner = sqliteD1(db);
-  const env = {
-    DB: {
-      prepare(sql) {
-        // Step 1 sees room (0 used) although the address row is already full when step 3 runs.
-        if (/^\s*SELECT rows_written/i.test(sql)) {
-          const stmt = inner.prepare(sql);
-          const bind = stmt.bind.bind(stmt);
-          stmt.bind = (...values) => { bind(...values); stmt.first = async () => ({ rows_written: 0 }); return stmt; };
-          return stmt;
-        }
-        return inner.prepare(sql);
-      },
-    },
-  };
-  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, ?, ?, 1)`).run(utcDay(), kind, 1000);
-  db.prepare(`INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, 'beacon', ?, 1)`).run(utcDay(), 100);
-  const result = await reserveBeaconRows(env, request, 12);
-  assert.deepEqual(result, { ok: false, reason: 'address_budget' });
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = 'beacon'`).get(utcDay()).rows_written, 100);
-  assert.equal(db.prepare(`SELECT rows_written FROM usage_meter WHERE day = ? AND kind = ?`).get(utcDay(), kind).rows_written, 1000);
-});
 
 async function beaconsWithMail(db, count, env = {}) {
   const originalFetch = globalThis.fetch; const originalError = console.error; const mails = []; const answers = [];
@@ -390,7 +246,6 @@ async function beaconsWithMail(db, count, env = {}) {
 }
 
 test('owner ruling 2026-12-16: many addresses and repeat beacons are all recorded, no budget email is ever sent', async () => {
-  resetBeaconAlertCache();
   const db = recordingDb({ meterAllows: false });
   const { mails, answers } = await beaconsWithMail(db, 3);
   assert.equal(answers.every((a) => a.success === true && a.recorded !== false), true);
@@ -400,6 +255,12 @@ test('owner ruling 2026-12-16: many addresses and repeat beacons are all recorde
   for (let i = 0; i < 3; i++) {
     const answer = await (await beacon(same, headers, pageviewBody, { BEACON_ADDRESS_ROWS_WRITTEN: '12' })).json();
     assert.notEqual(answer.recorded, false);
+  }
+});
+
+test('owner ruling 2026-12-16: the beacon budget, per-address share and budget alert no longer exist', () => {
+  for (const name of ['reserveBeaconRows', 'reserveDailyRows', 'beaconBudgetEmail', 'BEACON_DAILY_ROWS_DEFAULT', 'BEACON_ADDRESS_ROWS_DEFAULT', 'BEACON_ALERT_DAILY_DEFAULT']) {
+    assert.equal(name in beaconGuard, false, name);
   }
 });
 

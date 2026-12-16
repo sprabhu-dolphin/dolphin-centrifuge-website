@@ -959,7 +959,8 @@ jsonLd.push(faqSchema);
                 lead_type: 'parts_quote_request',
                 parts_count: submittedPartsCount
               };
-              if (typeof window.dispatchEvent === 'function') {
+              // A SUSPECT request is saved and emailed but is not counted as a lead conversion (owner ruling 2026-12-16).
+            if (data.suspect) { /* no conversion */ } else if (typeof window.dispatchEvent === 'function') {
                 window.dispatchEvent(new CustomEvent('dolphin:generate-lead', { detail: partsLeadDetail }));
               } else if (typeof window.dolphinTrackLead === 'function') {
                 window.dolphinTrackLead(partsLeadDetail);

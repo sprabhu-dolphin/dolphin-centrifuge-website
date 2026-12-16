@@ -635,6 +635,7 @@ const faqJsonLd = {
         return { anyEmpty, firstInvalid };
       }
 
+      let verifyAsked = false; // a missing security check asks once, then a second press sends anyway
       let inquiryPending = false;
       form.addEventListener('submit', function(e) {
         e.preventDefault();
@@ -669,8 +670,8 @@ const faqJsonLd = {
 
         const verification = form.querySelector('.dolphin-turnstile');
         // A missing check never blocks the inquiry (owner ruling 2026-12-16): the second press sends anyway, marked SUSPECT.
-        if (!form.querySelector('[name="cf-turnstile-response"]')?.value && form.dataset.verifyAsked !== '1') {
-          form.dataset.verifyAsked = '1';
+        if (!form.querySelector('[name="cf-turnstile-response"]')?.value && !verifyAsked) {
+          verifyAsked = true;
           errorText.textContent = 'Please complete the security verification below before sending your inquiry. If it will not load, press the button again and your request will still reach us.';
           errorMsg.classList.remove('hidden');
           verification?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -719,7 +720,8 @@ const faqJsonLd = {
               country: country || undefined,
               redirect_target: redirectUrl || undefined,
             };
-            if (typeof window.dispatchEvent === 'function') {
+            // A SUSPECT request is saved and emailed but is not counted as a lead conversion (owner ruling 2026-12-16).
+            if (result.suspect) { /* no conversion */ } else if (typeof window.dispatchEvent === 'function') {
               window.dispatchEvent(new CustomEvent('dolphin:generate-lead', { detail: leadDetail }));
             } else if (typeof window.dolphinTrackLead === 'function') {
               window.dolphinTrackLead(leadDetail);
@@ -744,6 +746,7 @@ const faqJsonLd = {
           errorMsg.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return { status: 'unconfirmed', message: 'Submission could not be confirmed. Review the visible error before retrying.' };
         } finally {
+          verifyAsked = false;
           if (window.turnstile && verification?.dataset.widgetId) {
             window.turnstile.reset(verification.dataset.widgetId);
           }

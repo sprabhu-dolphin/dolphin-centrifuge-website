@@ -109,7 +109,8 @@ export async function submitUsedQuote(
       showMessage(form, 'error', message);
       return { status: 'unconfirmed', submitted: false, message };
     }
-    browser.dispatchEvent?.(new CustomEvent('dolphin:generate-lead', { detail: usedQuoteLeadDetail(input, channel, result) }));
+    // A SUSPECT request is saved and emailed but is not counted as a lead conversion (owner ruling 2026-12-16).
+    if (!result.suspect) browser.dispatchEvent?.(new CustomEvent('dolphin:generate-lead', { detail: usedQuoteLeadDetail(input, channel, result) }));
     form.reset();
     delete form.dataset.agentPrepared;
     const message = 'Received. An engineer will reply within a few business days. This is a quote request, not an order.';
@@ -121,6 +122,7 @@ export async function submitUsedQuote(
     (browser as any).dolphinFormFallback?.show?.(form, { phone: '(248) 522-2573', phoneHref: 'tel:+12485222573', email: 'sales@dolphincentrifuge.com', subject: 'Used centrifuge quote request from the website' });
     return { status: 'unconfirmed', submitted: false, message };
   } finally {
+    delete form.dataset.verifyAsked;
     delete form.dataset.pending;
     if (button) button.disabled = false;
     const widget = form.querySelector<HTMLElement>('.dolphin-turnstile');

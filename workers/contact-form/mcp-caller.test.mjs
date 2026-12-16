@@ -90,3 +90,34 @@ test('cron: the read meter settles after the scheduled work, not before', async 
   assert.ok(firstWork >= 0, 'the cron ran at least one query');
   assert.ok(settle > firstWork, 'the meter upsert ran after the work, carrying its reads');
 });
+
+test('form post: an AI agent over its 3 a day is saved and emailed, marked SUSPECT with that reason', async () => {
+  const { db, binding } = meterDb();
+  const day = new Date().toISOString().slice(0, 10);
+  db.prepare('INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, ?, 3, 3)').run(day, `mcpq:${A}`);
+  const writes = []; const mails = [];
+  const spy = { prepare: (sql) => {
+    const inner = binding.prepare(sql);
+    const wrap = (st) => ({
+      bind: (...a) => wrap(st.bind(...a)),
+      all: async () => (/usage_meter/.test(sql) ? st.all() : { results: [], meta: { rows_read: 0 } }),
+      first: async () => (/usage_meter/.test(sql) ? st.first() : (/attribution_source = 'mcp'/.test(sql) ? { n: 0 } : null)),
+      run: async () => { writes.push({ sql, a: st }); return /usage_meter/.test(sql) ? st.run() : { success: true, meta: { last_row_id: 9 } }; },
+    });
+    return wrap(inner);
+  } };
+  const originalFetch = globalThis.fetch; const originalError = console.error; console.error = () => {};
+  globalThis.fetch = async (url, options) => { if (String(url).includes('api.resend.com')) mails.push(JSON.parse(options.body)); return new Response('{}'); };
+  try {
+    const key = 'test-mcp-key';
+    const res = await worker.fetch(new Request('https://forms.example/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Dolphin-MCP-Key': key, 'X-Dolphin-MCP-Client': A },
+      body: JSON.stringify({ first_name: 'Test', last_name: 'Lead', company: 'Co', email: 'a@example.com', email_confirm: 'a@example.com', phone: '5550001111', contact_method: 'email', country: 'US', fluid_type: 'Oil', centrifuge_condition: 'any' }),
+    }), { DB: spy, MCP_SUBMIT_KEY: key, RESEND_API_KEY: 're_test' }, { waitUntil() {} });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).suspect, true);
+    assert.ok(writes.some((w) => /INSERT INTO submissions/.test(w.sql)));
+    assert.ok(mails.some((m) => /^SUSPECT \(AI agent sent more than 3 quotes today\) \| /.test(m.subject)));
+  } finally { globalThis.fetch = originalFetch; console.error = originalError; }
+});

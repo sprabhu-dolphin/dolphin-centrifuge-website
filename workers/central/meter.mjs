@@ -10,7 +10,7 @@ export const DAILY_ROWS_READ=null,DAILY_ROWS_WRITTEN=null; // null = no limit (s
 // Questions answered per UTC day, staff console and library together (round 4). It caps the model spend: a question
 // makes up to 5 model calls of at most 6,500 output tokens each (answer-core.mjs), about $1 at worst, so about $60 a day.
 export const DAILY_QUESTIONS=null; // owner ruling 2026-12-16: no daily question cap (questions are still counted)
-export const QUESTIONS_MESSAGE=`Central has answered its ${DAILY_QUESTIONS} questions for today. It opens again at 7 PM Eastern (midnight UTC).`;
+export const QUESTIONS_MESSAGE=''; // no daily question cap, so never shown (kept for old imports)
 export const questionsKey=(now=Date.now())=>'questions:'+new Date(now).toISOString().slice(0,10);
 export const LIMIT_MESSAGE="Central has used its share of today's database reads and stops until 7 PM Eastern (00:00 UTC). Please ask again after that.";
 export const usageKey=(now=Date.now())=>'d1-usage:'+new Date(now).toISOString().slice(0,10);

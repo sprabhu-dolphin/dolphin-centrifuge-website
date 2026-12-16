@@ -20,12 +20,9 @@ import { gradeLead, runLeadGradeBackfill } from './grading.js';
 import { savedLeadEventId, scheduleOpenAiLead } from './openai-ads.mjs';
 import { chatgptFunnelWindow, loadChatgptFunnel } from './chatgpt-funnel.mjs';
 import { talkrouteCallRaw } from './talkroute.js';
-import {
-  BEACON_ALERT_DAILY_DEFAULT, ROWS_KNOWN_VISITOR, ROWS_NEW_VISITOR, beaconBudgetEmail, beaconRowsUsed,
-  checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, reserveBeaconRows, reserveDailyRows, utcDay,
-} from './beacon-guard.js';
+import { checkBeaconRequest, dailyBudget, isWellFormedVisitorId, readBeaconBody, utcDay } from './beacon-guard.js';
 import { checkAllDatabaseSizes } from './size-alarm.js';
-import { takeFormStoreSlot, takeNotSavedEmailSlot, takeMcpCallerSlot, summaryEmail } from './form-guard.js';
+import { takeFormStoreSlot, takeMcpCallerSlot } from './form-guard.js';
 import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT } from './read-meter.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
@@ -3732,13 +3729,6 @@ function beaconRefused(check) {
   });
 }
 
-// Owner ruling 2026-12-16: no daily or per-address cap on page-view and click recording. Every beacon that passes the origin and
-// bot checks (checkBeaconRequest) is recorded. Kept as a function so the two beacon routes stay unchanged.
-// eslint-disable-next-line no-unused-vars
-async function takeBeaconBudget(request, env, ctx, rows) {
-  return { ok: true };
-}
-
 async function handlePageview(request, env, ctx) {
   const check = await checkBeaconRequest(request, env);
   if (!check.ok) return beaconRefused(check);
@@ -3763,14 +3753,9 @@ async function handlePageview(request, env, ctx) {
       status: 200, headers: CORS_HEADERS,
     });
   }
-  // The profile read tells us whether this visitor is new (12 rows written) or known (about 7) before we spend budget.
+  // Owner ruling 2026-12-16: no daily or per-address cap on page-view and click recording; every beacon that passes the origin and
+  // bot checks (checkBeaconRequest) is recorded.
   const existing = await getVisitorProfile(env, attribution.visitorId);
-  const budget = await takeBeaconBudget(request, env, ctx, existing ? ROWS_KNOWN_VISITOR : ROWS_NEW_VISITOR);
-  if (!budget.ok) {
-    return new Response(JSON.stringify({ success: true, recorded: false, reason: budget.reason }), {
-      status: 200, headers: CORS_HEADERS,
-    });
-  }
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(recordVisitorPageview(env, attribution, visitorContext, page, existing));
@@ -3817,8 +3802,6 @@ async function handleVisitorEvent(request, env, ctx) {
   if (!isWellFormedVisitorId(attribution.visitorId) || !attribution.sessionId) {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  const budget = await takeBeaconBudget(request, env, ctx, ROWS_NEW_VISITOR);
-  if (!budget.ok) return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(recordVisitorIntentEvent(env, eventType, target, linkText, attribution, visitorContext, page));
@@ -4631,24 +4614,6 @@ function scheduleLeadAutoGrade(ctx, env, insertResult) {
   gradeLead(env, leadId);
 }
 
-// One email a day when the form caps are reached (form-guard.js). A failure to send it is only logged.
-async function sendFormLimitSummary(env, formKind) {
-  try {
-    const mail = summaryEmail(env, formKind);
-    await sendLeadMonitorEmail(env, mail.subject, mail.text, mail.html);
-  } catch (err) {
-    console.error('Form limit summary email failed:', err && err.message);
-  }
-}
-
-// The visitor's page shows the phone number and a ready email for any 5xx answer (public/form-fallback.js).
-function formLimitResponse() {
-  return new Response(
-    JSON.stringify({ success: false, error: 'Our online form is not taking requests right now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com.' }),
-    { status: 503, headers: CORS_HEADERS }
-  );
-}
-
 async function handlePartsSubmit(request, env, ctx) {
   try {
     let body = {};
@@ -4661,20 +4626,15 @@ async function handlePartsSubmit(request, env, ctx) {
       );
     }
 
-    // Honeypot spam check
-    if (body['bot-field']) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Bot detected' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
-    }
+    // Honeypot (a hidden field people never see). Owner ruling 2026-12-16: never a reason to throw a request away; it only marks it SUSPECT.
+    const honeypotReason = body['bot-field'] ? 'hidden spam-trap field was filled' : '';
 
     // Turnstile security check. Owner ruling 2026-12-16: a failed, missing or unreachable check never throws a request away;
     // the request is saved and emailed like any other, marked SUSPECT with the reason (suspectReason).
     const turnstile = await checkTurnstile(
       body['cf-turnstile-response'], env.TURNSTILE_SECRET_KEY, request, 'parts_rfq'
     );
-    const suspect = turnstileSuspectReason(turnstile);
+    const suspect = [turnstileSuspectReason(turnstile), honeypotReason].filter(Boolean).join('; ');
 
     // Customer info
     const customer = body.customer || {};
@@ -4802,13 +4762,7 @@ async function handlePartsSubmit(request, env, ctx) {
       }
     }
 
-    if (!stored) {
-      const slot = await takeNotSavedEmailSlot(env);
-      if (!slot.send) {
-        if (slot.summary) await sendFormLimitSummary(env, 'parts');
-        return formLimitResponse();
-      }
-    }
+    // Owner ruling 2026-12-16: a post that could not be stored is ALWAYS emailed (marked NOT SAVED); there is no daily cap on these.
     const resendResponse = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -4838,7 +4792,7 @@ async function handlePartsSubmit(request, env, ctx) {
     }
 
     return new Response(
-      JSON.stringify({ success: true, openai_event_id: openaiEventId }),
+      JSON.stringify({ success: true, openai_event_id: openaiEventId, ...(suspect ? { suspect: true } : {}) }),
       { status: 200, headers: CORS_HEADERS }
     );
   } catch (err) {
@@ -4892,7 +4846,8 @@ async function markLeadEmailNotSent(env, submissionId, status) {
   if (!env.DB || !submissionId) return;
   try {
     await env.DB.prepare(
-      `UPDATE submissions SET admin_notes = ? WHERE id = ?`
+      // Keeps any earlier note (for example SUSPECT) after this one; the lead monitor looks for notes starting EMAIL NOT SENT.
+      `UPDATE submissions SET admin_notes = ? || CASE WHEN COALESCE(admin_notes, '') = '' THEN '' ELSE ' | ' || admin_notes END WHERE id = ?`
     ).bind(`EMAIL NOT SENT to sales (HTTP ${Number(status) || 0}) at ${new Date().toISOString()}. Reply to this lead from the dashboard.`, submissionId).run();
   } catch (err) {
     console.error('Could not mark lead as not emailed:', err && err.message);
@@ -4931,13 +4886,8 @@ async function handleFormSubmit(request, env, ctx) {
       );
     }
 
-    // Honeypot spam check
-    if (fields['bot-field']) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Bot detected' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
-    }
+    // Honeypot (a hidden field people never see). Owner ruling 2026-12-16: never a reason to throw a request away; it only marks it SUSPECT.
+    const honeypotReason = fields['bot-field'] ? 'hidden spam-trap field was filled' : '';
 
     // Required Turnstile verification. The dolphin-mcp Worker (service binding)
     // authenticates with the shared MCP_SUBMIT_KEY secret instead.
@@ -4952,6 +4902,7 @@ async function handleFormSubmit(request, env, ctx) {
     const suspectReasons = [];
     const turnstileReason = turnstileSuspectReason(turnstile);
     if (turnstileReason) suspectReasons.push(turnstileReason);
+    if (honeypotReason) suspectReasons.push(honeypotReason);
     if (viaMcp) {
       if (request.headers.get('X-Dolphin-MCP-Suspect') === 'rate') suspectReasons.push('AI agent sent more than 5 quotes in a minute');
       const callerState = await takeMcpCallerSlot(env, request);
@@ -5165,13 +5116,7 @@ async function handleFormSubmit(request, env, ctx) {
     }
 
     // ── Send standard inquiry email ──────────────────────────
-    if (!stored) {
-      const slot = await takeNotSavedEmailSlot(env);
-      if (!slot.send) {
-        if (slot.summary) await sendFormLimitSummary(env, 'contact');
-        return formLimitResponse();
-      }
-    }
+    // Owner ruling 2026-12-16: a post that could not be stored is ALWAYS emailed (marked NOT SAVED); there is no daily cap on these.
     // A network throw from the send is handled like a failed send (status 0): a stored lead is marked not emailed and the
     // visitor still gets the success answer.
     let resendResponse;
@@ -5271,6 +5216,8 @@ async function handleFormSubmit(request, env, ctx) {
         success: true,
         openai_event_id: openaiEventId,
         submission_id: submissionId,
+        // A SUSPECT request is saved and emailed, but the page must not count it as a lead conversion (GA4 / Google Ads).
+        ...(suspect ? { suspect: true } : {}),
         message: 'Your inquiry has been received! Our team will respond within a few business days.',
       }),
       { status: 200, headers: CORS_HEADERS }
