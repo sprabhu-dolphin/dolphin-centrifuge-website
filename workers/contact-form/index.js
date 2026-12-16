@@ -1919,17 +1919,25 @@ async function sendLeadMonitorEmail(env, subject, text, html) {
 }
 
 function leadMonitorRecipients(env) {
-  const raw = cleanText(env.LEAD_MONITOR_ALERT_TO || 'sales@dolphincentrifuge.com', 1000);
-  return raw.split(/[;,]/).map((item) => item.trim()).filter(Boolean);
+  return staffAlertRecipients(env, env && env.LEAD_MONITOR_ALERT_TO);
 }
 
-// Every website form email (contact, quote, parts, returning-customer alert) goes only to these people.
-// Owner rule 2026-12-16: Dan and Sanjay only. Not sales@, because that address also copies other staff.
-const FORM_NOTIFY_DEFAULT = 'DEvans@dolphincentrifuge.com, sprabhu@dolphincentrifuge.com';
+// Every website form email (contact, quote, parts, returning-customer alert) goes only to the
+// people in FORM_NOTIFY_TO (wrangler.toml). Owner rule 2026-12-16: Dan and Sanjay only. Not sales@,
+// because that address also copies other staff. The fallback below is only for a missing var.
+const FORM_NOTIFY_DEFAULT = 'DEvans@dolphincentrifuge.com';
 
 function formNotifyRecipients(env) {
   const raw = cleanText((env && env.FORM_NOTIFY_TO) || FORM_NOTIFY_DEFAULT, 1000);
   return raw.split(/[;,]/).map((item) => item.trim()).filter(Boolean);
+}
+
+// Lead-monitor and visitor-return alerts use the same people. A blank address, or the old
+// sales@ default still saved on older visitor profiles, means "the form recipients".
+function staffAlertRecipients(env, stored) {
+  const list = cleanText(stored || '', 1000).split(/[;,]/).map((item) => item.trim()).filter(Boolean)
+    .filter((item) => item.toLowerCase() !== 'sales@dolphincentrifuge.com');
+  return list.length ? list : formNotifyRecipients(env);
 }
 
 function truthyParam(value) {
@@ -2030,7 +2038,7 @@ async function handleAdminVisitorUpdate(request, env, visitorId) {
   const identitySource = cleanText(body.identity_source || 'manual', 80);
   const identityConfidence = cleanText(body.identity_confidence || 'manual-confirmed', 80);
   const alertEnabled = body.alert_enabled ? 1 : 0;
-  const alertEmail = cleanText(body.alert_email || 'sales@dolphincentrifuge.com', 180);
+  const alertEmail = cleanText(body.alert_email || '', 180);
   const notes = cleanText(body.notes, 1000);
   // grade: 'A' | 'B' | 'C' sets it; any other explicit value ('' / 'none') clears it.
   // When the `grade` key is ABSENT from the body, grade is left untouched — a plain
@@ -4043,7 +4051,7 @@ async function getVisitorProfile(env, visitorId) {
 async function sendVisitorReturnAlert(env, profile, attribution, visitor, pagePath, pageTitle) {
   if (!env.RESEND_API_KEY) return;
   const label = profile.label || 'Labeled visitor';
-  const to = profile.alert_email || 'sales@dolphincentrifuge.com';
+  const to = staffAlertRecipients(env, profile.alert_email);
   const currentPageUrl = absoluteSiteUrl(pagePath);
   const currentPageLabel = pageTitle ? `${pagePath} (${pageTitle})` : pagePath;
   const dashboardUrl = adminDashboardUrl(env, attribution.visitorId);
@@ -4148,7 +4156,7 @@ async function sendVisitorReturnAlert(env, profile, attribution, visitor, pagePa
     },
     body: JSON.stringify({
       from: 'Dolphin Visitor Alerts <noreply@dolphincentrifuge.com>',
-      to: [to],
+      to,
       subject,
       text,
       html,
