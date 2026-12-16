@@ -2610,15 +2610,18 @@ async function handleAdminSeoTrend(request, env) {
       SUM(clicks) AS clicks,
       SUM(impressions) AS impressions,
       ROUND(SAFE_DIVIDE(SUM(sum_top_position), SUM(impressions)) + 1, 2) AS position
-    FROM ${siteTable}
-    WHERE ${range} AND query IN (SELECT query FROM picked)
+    FROM ${siteTable} AS t
+    JOIN picked AS p USING (query)
+    WHERE ${range}
     GROUP BY d, query ORDER BY d, query`;
   const keywordUrlSql = `
     WITH ${pickedCte}
     SELECT query, ARRAY_AGG(url ORDER BY imp DESC LIMIT 1)[OFFSET(0)] AS url
     FROM (
-      SELECT query, url, SUM(impressions) AS imp FROM ${urlTable}
-      WHERE ${recent} AND query IN (SELECT query FROM picked)
+      SELECT query, url, SUM(impressions) AS imp
+      FROM ${urlTable} AS t
+      JOIN picked AS p USING (query)
+      WHERE ${recent}
       GROUP BY query, url
     )
     GROUP BY query`;
