@@ -165,6 +165,11 @@ enforced by `scripts/spec-consistency-check.mjs`.
 
 ---
 
+## 2026-12-12 rulings (owner Sanjay)
+
+- **No pricing of any kind, anywhere (supersedes the 2026-11-27 starting-prices ruling and the 2026-11-30 service-kit and parts price ruling).** Site, schema, agent data and listings carry no machine, system, skid, decanter, module or parts prices and no price anchors. Pricing is quoted per application.
+- Founding year (1982 in India vs Michigan registration) is under owner review; the site keeps 2002 until he rules.
+
 ## 2026-11-27 rulings (owner, relayed by the Chief of staff; consistency sweep)
 
 - **Warranty (supersedes the owner decision of 2026-10-11 for 12 months, commit f210ed48).** Sanjay, 2026-11-27: "we do give 12-month warranty as an optional add-on, but standard warranty is 6 months. So you know, but make it consistent now that you know the real truth." RULING: **the standard warranty is 6 months (mechanical); a 12-month warranty is available as an optional add-on.** No price is stated for the add-on. Applied to every page, FAQ and its structured-data copy, `llms.txt`, the used-centrifuge offer data, the MCP catalog text and the badges. The old 12-month figure is rejected as the standard warranty.

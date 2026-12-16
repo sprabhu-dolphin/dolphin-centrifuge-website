@@ -174,8 +174,9 @@ test('used Alfa Laval finder filters families, pages results and adds a document
   assert.deepEqual(diesel.data.families.map(f => f.key), ['whpx', 'mopx', 'mab']);
   assert.match(diesel.data.offer, /6-month mechanical warranty/);
   assert.match(diesel.data.offer, /150\+ Alfa Laval centrifuges in stock/);
-  assert.match(diesel.data.price, /^Smallest manual-clean skid from mid \$30Ks; /);
-  assert.match(diesel.data.offer, /price confirmed per quote/);
+  assert.equal(diesel.data.price, undefined, 'owner ruling 2026-12-12: no prices');
+  assert.doesNotMatch(JSON.stringify(diesel), /\$\s?\d|\bEXW\b/);
+  assert.match(diesel.data.offer, /pricing quoted per application/);
   assert.equal(diesel.data.families[0].models, 'WHPX 405, WHPX 407, WHPX 409, WHPX 510, WHPX 513');
   assert.equal(diesel.sources[0], '/technical-data/used-alfa-laval-centrifuges.v1.json', 'links the full offer data');
   assert.equal(diesel.data.quote.tool, 'prepare_used_alfa_laval_quote');
