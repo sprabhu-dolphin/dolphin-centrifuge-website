@@ -4,12 +4,10 @@
 // Form posts, phone calls and the lead monitor are only recorded, never refused. The day is the UTC day (resets at 00:00 UTC).
 // The shared total lives in usage_meter (kind 'reads', column rows_written holds the rows read), flushed in one upsert per 200 rows or 30 s.
 
-// Raised 2026-12-16 (owner: never lock me out of my own dashboard). The account's free D1 allowance is about 5,000,000 rows read a
-// day across every database; Central keeps 150,000. Normal dashboard use is now tiny (edge cache, lazy Pages report, covering index).
-export const DAILY_ROWS_READ_DEFAULT = 2500000;
-// The dashboard (/admin*) is refused earlier, so heavy dashboard use leaves the last 500,000 rows of the share to the beacons.
-// Even then the owner is not locked out: index.js serves the last saved copy of every dashboard list (cachedAdminResponse).
-export const DASHBOARD_ROWS_READ_DEFAULT = 2000000;
+export const DAILY_ROWS_READ_DEFAULT = 300000;
+// Owner order 2026-12-16: the dashboard (/admin*) is never refused and never counted here. Its reads cannot stop page-view
+// recording either, because they no longer add to this share. Only the visitor beacons are metered.
+export const DASHBOARD_ROWS_READ_DEFAULT = 250000; // no longer used: the dashboard is never metered or refused (2026-12-16)
 export const READ_KIND = 'reads';
 export const FLUSH_ROWS = 200;
 export const FLUSH_MS = 30000;

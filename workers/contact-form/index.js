@@ -26,7 +26,7 @@ import {
 } from './beacon-guard.js';
 import { checkAllDatabaseSizes } from './size-alarm.js';
 import { takeFormStoreSlot, takeNotSavedEmailSlot, takeMcpCallerSlot, summaryEmail } from './form-guard.js';
-import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT, DASHBOARD_ROWS_READ_DEFAULT } from './read-meter.js';
+import { createReadMeter, meteredD1, ReadShareExhausted, DAILY_ROWS_READ_DEFAULT } from './read-meter.js';
 
 const SOURCE_TIMEOUT_MS = 8_000;
 const SOURCE_RETRY_COUNT = 2;
@@ -165,48 +165,37 @@ export function stripSiteRoutePrefix(request) {
   return new Request(url.toString(), request);
 }
 
-// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the dashboard routes
-// (/admin*, refused at 250,000) and the two visitor beacons (refused at the full share) are ever refused; form posts, phone calls, the Talkroute webhook and
-// the daily lead monitor only record their reads and always run.
-const ENFORCED_READ_PATHS = (path) => path.startsWith('/admin') || path === '/track/pageview' || path === '/track/event';
+// This Worker's own share of the account's free daily D1 reads (read-meter.js, default 300,000 rows). Only the two visitor
+// beacons are ever refused (at the full share); form posts, phone calls, the Talkroute webhook and the daily lead monitor only
+// record their reads and always run.
+// OWNER ORDER 2026-12-16: the dashboard (/admin*) is never refused, never metered, and adds nothing to the share, so it can
+// neither be locked out nor stop page-view recording. Do not add any cap or limit here without the owner's approval.
+const ENFORCED_READ_PATHS = (path) => path === '/track/pageview' || path === '/track/event';
 
 export async function guardedFetch(request, env, ctx) {
   if (!env.DB) return worker.fetch(request, env, ctx);
   const path = new URL(request.url).pathname;
+  if (path === '/admin' || path.startsWith('/admin/')) return worker.fetch(request, env, ctx);
   const enforce = ENFORCED_READ_PATHS(path);
-  // Same shared counter for every route; only the refusal point differs. Dashboard routes stop at 250,000 rows read, the
-  // beacons at the full share, so the dashboard cannot silently stop page-view recording.
-  const share = dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT);
-  const budget = path.startsWith('/admin')
-    ? Math.min(share, dailyBudget(env, 'FORMS_DASHBOARD_ROWS_READ', DASHBOARD_ROWS_READ_DEFAULT))
-    : share;
+  const budget = dailyBudget(env, 'FORMS_DAILY_ROWS_READ', DAILY_ROWS_READ_DEFAULT);
   const meter = createReadMeter(env.DB, { budget });
-  let refused = false;
   const watched = {
     add: (rows) => meter.add(rows),
-    async check() { try { await meter.check(); } catch (err) { refused = true; throw err; } },
+    check: () => meter.check(),
   };
   const guardedEnv = { ...env, DB: meteredD1(env.DB, watched, { enforce }) };
   const finish = () => { try { if (ctx && ctx.waitUntil) ctx.waitUntil(meter.settle()); } catch { /* the meter is a courtesy */ } };
   try {
     const response = await worker.fetch(request, guardedEnv, ctx);
-    // A dashboard handler may have caught the refusal and answered 500; say what happened instead.
-    if (refused && enforce && path.startsWith('/admin') && response.status >= 500) return readShareResponse();
     return response;
   } catch (err) {
-    if (err && err.name === 'ReadShareExhausted') return enforce && path.startsWith('/admin') ? readShareResponse() : new Response(JSON.stringify({ success: true, recorded: false, reason: 'read_share' }), { status: 200, headers: CORS_HEADERS });
+    if (err && err.name === 'ReadShareExhausted') return new Response(JSON.stringify({ success: true, recorded: false, reason: 'read_share' }), { status: 200, headers: CORS_HEADERS });
     throw err;
   } finally {
     finish();
   }
 }
 
-function readShareResponse() {
-  return new Response(
-    JSON.stringify({ success: false, error: 'The dashboard has used its share of the database reads for today. Please try again after 7 PM Eastern (00:00 UTC). Leads and calls are still being saved and emailed.' }),
-    { status: 503, headers: { ...CORS_HEADERS, 'Retry-After': '3600' } }
-  );
-}
 
 export default {
   fetch(request, env, ctx) {

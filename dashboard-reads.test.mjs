@@ -178,3 +178,14 @@ test('never a blank dashboard: when live reads are refused, the last saved copy 
   // no saved copy for another range -> the refusal goes through
   await assert.rejects(cachedAdminResponse(new Request('https://worker.example/admin/submissions?start=2025-01-01'), {}, ctx, async () => true, 0, refused));
 });
+
+test('dashboard reads add nothing to the shared read meter', async () => {
+  const { guardedFetch } = await import('./workers/contact-form/index.js');
+  const db = database();
+  const counter = { queries: 0 };
+  const env = { DB: d1(db, counter), DC_ADMIN_TOKEN_HASH: adminHash };
+  const res = await guardedFetch(new Request('https://w/admin/submissions', { headers: { Authorization: 'Bearer ' + TOKEN } }), env, { waitUntil() {} });
+  assert.equal(res.status, 200);
+  const meter = db.prepare("SELECT * FROM usage_meter WHERE kind = 'reads'").all();
+  assert.equal(meter.length, 0, 'no usage_meter row touched by a dashboard read');
+});
