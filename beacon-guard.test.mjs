@@ -81,8 +81,9 @@ test('origin, bot, size and visitor id checks', async () => {
   assert.equal(isWellFormedVisitorId('<script>alert(1)</script>'), false);
   const big = new Request('https://worker.example/track/pageview', { method: 'POST', headers: { ...browserHeaders, 'Content-Length': String(BEACON_MAX_BODY_BYTES + 1) }, body: 'x' });
   assert.deepEqual(await checkBeaconRequest(big, {}), { ok: false, status: 413, reason: 'too_large' });
+  // Owner ruling 2026-12-16: no per-address rate limit on beacons, even if the old binding is still attached.
   const limited = { BEACON_LIMIT: { limit: async () => ({ success: false }) } };
-  assert.equal((await checkBeaconRequest(req(browserHeaders), limited)).status, 429);
+  assert.equal((await checkBeaconRequest(req(browserHeaders), limited)).ok, true);
   assert.equal((await checkBeaconRequest(req(browserHeaders), {})).ok, true);
 });
 
@@ -157,15 +158,14 @@ test('Worker drops a beacon with a malformed visitor id before any D1 work', asy
   assert.equal(db.writes.length, 0);
 });
 
-test('Worker records a beacon while the budget lasts and stops recording once it is spent', async () => {
-  const open = recordingDb({ meterAllows: true });
-  assert.equal((await beacon(open)).status, 200);
-  assert.equal(open.writes.filter((w) => w.sql.includes('INSERT INTO visitor_events')).length, 1);
-  const spent = recordingDb({ meterAllows: false });
-  const response = await beacon(spent);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { success: true, recorded: false, reason: 'daily_budget' });
-  assert.equal(spent.writes.length, 0);
+test('owner ruling 2026-12-16: a beacon is recorded even when the old daily budget would have been spent', async () => {
+  for (const meterAllows of [true, false]) {
+    const db = recordingDb({ meterAllows });
+    const response = await beacon(db);
+    assert.equal(response.status, 200);
+    assert.equal(db.writes.filter((w) => w.sql.includes('INSERT INTO visitor_events')).length, 1);
+    assert.equal(db.writes.some((w) => w.sql.includes('usage_meter')), false, 'no budget bookkeeping');
+  }
 });
 
 const leadFields = {
@@ -173,7 +173,7 @@ const leadFields = {
   phone: '5550001111', contact_method: 'email', country: 'US', us_state: 'MI', fluid_type: 'Oil', centrifuge_condition: 'remanufactured_ok',
   dolphin_attribution: JSON.stringify({ form_name: 'mcp_request_quote', source: 'mcp', medium: 'agent', visitor_id: '', session_id: '' }),
 };
-async function submitLead(db, { emailOk = true, mcp = false, env = {} } = {}) {
+async function submitLead(db, { emailOk = true, mcp = false, env = {}, extraHeaders = {} } = {}) {
   const originalFetch = globalThis.fetch; const originalError = console.error; const sent = [];
   console.error = () => {};
   globalThis.fetch = async (url, options) => {
@@ -184,6 +184,7 @@ async function submitLead(db, { emailOk = true, mcp = false, env = {} } = {}) {
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (mcp) { headers['X-Dolphin-MCP-Key'] = 'mcp-secret'; headers['X-Dolphin-MCP-Client'] = '0123456789abcdef'; }
+    Object.assign(headers, extraHeaders);
     const response = await worker.fetch(
       new Request('https://worker.example/', { method: 'POST', headers, body: JSON.stringify({ ...leadFields, 'cf-turnstile-response': 'tok' }) }),
       { DB: db, RESEND_API_KEY: 're_test', TURNSTILE_SECRET_KEY: 'ts', MCP_SUBMIT_KEY: 'mcp-secret', ...env }, { waitUntil() {} },
@@ -229,26 +230,44 @@ test('lead that was neither saved nor emailed is never shown as success', async 
   assert.equal(body.success, false);
 });
 
-test('MCP quotes stop at the daily cap before anything is stored or emailed', async () => {
+// Owner ruling 2026-12-16: an AI-agent quote is never refused. Past the usual counts it is saved and emailed, marked SUSPECT.
+test('MCP quotes past the daily count are still saved and emailed, marked SUSPECT and not sent to ad platforms', async () => {
   const full = recordingDb({ mcpCount: 25 });
   const { response, body, sent } = await submitLead(full, { mcp: true });
-  assert.equal(response.status, 429);
-  assert.equal(body.success, false);
-  assert.equal(full.writes.length, 0);
-  assert.equal(sent.some((s) => s.url.includes('api.resend.com')), false);
+  assert.equal(response.status, 200);
+  assert.equal(body.success, true);
+  assert.equal(full.writes.filter((w) => w.sql.includes('INSERT INTO submissions')).length, 1);
+  const mark = full.writes.find((w) => w.sql.includes('UPDATE submissions SET admin_notes'));
+  assert.match(mark.values[0], /^SUSPECT: more than 25 AI-agent quotes today/);
+  const mail = sent.find((s) => s.url.includes('api.resend.com'));
+  assert.match(mail.body.subject, /^SUSPECT \(more than 25 AI-agent quotes today\) \| Centrifuge Information Request/);
+  assert.equal(body.openai_event_id ?? null, null);
   const room = recordingDb({ mcpCount: 24 });
-  assert.equal((await submitLead(room, { mcp: true })).response.status, 200);
-  const custom = recordingDb({ mcpCount: 3 });
-  assert.equal((await submitLead(custom, { mcp: true, env: { MCP_QUOTES_PER_DAY: '3' } })).response.status, 429);
+  const ok = await submitLead(room, { mcp: true });
+  assert.equal(ok.response.status, 200);
+  assert.doesNotMatch(ok.sent.find((s) => s.url.includes('api.resend.com')).body.subject, /SUSPECT/);
 });
 
-test('MCP quote cap fails closed when D1 cannot count, but a normal form lead is not affected by it', async () => {
+test('an AI-agent quote sent faster than 5 a minute (flagged by dolphin-mcp) is saved and emailed, marked SUSPECT', async () => {
+  const db = recordingDb();
+  const { response, sent } = await submitLead(db, { mcp: true, extraHeaders: { 'X-Dolphin-MCP-Suspect': 'rate' } });
+  assert.equal(response.status, 200);
+  assert.equal(db.writes.filter((w) => w.sql.includes('INSERT INTO submissions')).length, 1);
+  assert.match(sent.find((s) => s.url.includes('api.resend.com')).body.subject, /^SUSPECT \(AI agent sent more than 5 quotes in a minute\)/);
+  // The header means nothing without the MCP key: a public post cannot mark itself or anyone else.
+  const plain = await submitLead(recordingDb(), { extraHeaders: { 'X-Dolphin-MCP-Suspect': 'rate' } });
+  assert.doesNotMatch(plain.sent.find((s) => s.url.includes('api.resend.com')).body.subject, /SUSPECT/);
+});
+
+test('MCP quote count unavailable (D1 cannot count): the quote is still saved and emailed, and a normal lead is unaffected', async () => {
   const broken = recordingDb();
   const realPrepare = broken.prepare.bind(broken);
   broken.prepare = (sql) => { const s = realPrepare(sql); if (sql.includes("attribution_source = 'mcp'")) { s.first = async () => { throw new Error('D1 refused'); }; s.all = s.first; } return s; };
   const original = console.error; console.error = () => {};
   try {
-    assert.equal((await submitLead(broken, { mcp: true })).response.status, 503);
+    const viaMcp = await submitLead(broken, { mcp: true });
+    assert.equal(viaMcp.response.status, 200);
+    assert.ok(viaMcp.sent.some((s) => s.url.includes('api.resend.com')));
     assert.equal((await submitLead(broken, { mcp: false })).response.status, 200);
   } finally { console.error = original; }
 });
@@ -370,35 +389,18 @@ async function beaconsWithMail(db, count, env = {}) {
   return { mails, answers };
 }
 
-test('shared budget used up: one plain alert email the first time, none for the next refusals', async () => {
+test('owner ruling 2026-12-16: many addresses and repeat beacons are all recorded, no budget email is ever sent', async () => {
   resetBeaconAlertCache();
   const db = recordingDb({ meterAllows: false });
   const { mails, answers } = await beaconsWithMail(db, 3);
-  assert.deepEqual(answers, Array(3).fill({ success: true, recorded: false, reason: 'daily_budget' }));
-  assert.equal(mails.length, 1);
-  assert.match(mails[0].subject, /page-view recording stopped/);
-  assert.match(mails[0].text, /Nothing else is affected/);
-  assert.match(mails[0].text, /of 9,000 rows/);
-  assert.doesNotMatch(mails[0].text + mails[0].subject, /\u2014/);
-  assert.equal(db.writes.length, 0);
-  // A second isolate the same day: the D1 marker stops it.
-  resetBeaconAlertCache();
-  assert.equal((await beaconsWithMail(db, 1)).mails.length, 0);
-});
-
-test('per-address refusal answers address_budget and sends no email', async () => {
-  resetBeaconAlertCache();
-  const db = recordingDb();
-  const originalFetch = globalThis.fetch; const mails = [];
-  globalThis.fetch = async (url) => { if (String(url).includes('api.resend.com')) mails.push(url); return new Response('{}'); };
-  try {
-    const env = { BEACON_ADDRESS_ROWS_WRITTEN: '12', RESEND_API_KEY: 're_test' };
-    const headers = { ...browserHeaders, 'CF-Connecting-IP': '203.0.113.9' };
-    assert.equal((await (await beacon(db, headers, pageviewBody, env)).json()).success, true);
-    assert.deepEqual(await (await beacon(db, headers, pageviewBody, env)).json(), { success: true, recorded: false, reason: 'address_budget' });
-  } finally { globalThis.fetch = originalFetch; }
-  assert.equal(db.meter.get('beacon'), 12, 'the refused beacon did not charge the shared bucket');
+  assert.equal(answers.every((a) => a.success === true && a.recorded !== false), true);
   assert.equal(mails.length, 0);
+  const same = recordingDb();
+  const headers = { ...browserHeaders, 'CF-Connecting-IP': '203.0.113.9' };
+  for (let i = 0; i < 3; i++) {
+    const answer = await (await beacon(same, headers, pageviewBody, { BEACON_ADDRESS_ROWS_WRITTEN: '12' })).json();
+    assert.notEqual(answer.recorded, false);
+  }
 });
 
 test('beacon body without Content-Length is read as a stream and refused past 32 KB', async () => {

@@ -668,8 +668,10 @@ const faqJsonLd = {
         }
 
         const verification = form.querySelector('.dolphin-turnstile');
-        if (!form.querySelector('[name="cf-turnstile-response"]')?.value) {
-          errorText.textContent = 'Please complete the security verification below before sending your inquiry.';
+        // A missing check never blocks the inquiry (owner ruling 2026-12-16): the second press sends anyway, marked SUSPECT.
+        if (!form.querySelector('[name="cf-turnstile-response"]')?.value && form.dataset.verifyAsked !== '1') {
+          form.dataset.verifyAsked = '1';
+          errorText.textContent = 'Please complete the security verification below before sending your inquiry. If it will not load, press the button again and your request will still reach us.';
           errorMsg.classList.remove('hidden');
           verification?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return { status: 'verification_required', message: 'Complete the security verification in the form.' };

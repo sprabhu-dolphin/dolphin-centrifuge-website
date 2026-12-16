@@ -47,10 +47,9 @@ test('per caller: D1 down answers unknown (the form then fails closed with 503)'
   assert.equal(await takeMcpCallerSlot({ DB: broken }, req(A)), 'unknown');
 });
 
-test('form post: caller over its 3 gets 429 before any submissions query; nothing else is written', async () => {
+// Owner ruling 2026-12-16: a caller over its 3 is never refused; the quote goes on to the normal checks (here: missing fields).
+test('form post: caller over its 3 is not refused for the count; the request goes on to the normal field checks', async () => {
   const { db, binding } = meterDb();
-  const sqls = [];
-  const spy = { prepare: (sql) => { sqls.push(sql); return binding.prepare(sql); } };
   const day = new Date().toISOString().slice(0, 10);
   db.prepare('INSERT INTO usage_meter (day, kind, rows_written, requests) VALUES (?, ?, 3, 3)').run(day, `mcpq:${A}`);
   const key = 'test-mcp-key';
@@ -58,14 +57,10 @@ test('form post: caller over its 3 gets 429 before any submissions query; nothin
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Dolphin-MCP-Key': key, 'X-Dolphin-MCP-Client': A },
     body: JSON.stringify({ first_name: 'Test' }),
-  }), { DB: spy, MCP_SUBMIT_KEY: key }, { waitUntil() {} });
-  assert.equal(res.status, 429);
-  const body = await res.json();
-  assert.equal(body.success, false);
-  assert.match(body.error, /sales@dolphincentrifuge\.com/);
-  assert.match(body.error, /\(248\) 522-2573/);
-  assert.equal(sqls.some((s) => /submissions/.test(s)), false);
-  assert.equal(db.prepare('SELECT rows_written FROM usage_meter WHERE kind = ?').get(`mcpq:${A}`).rows_written, 3);
+  }), { DB: binding, MCP_SUBMIT_KEY: key }, { waitUntil() {} });
+  assert.notEqual(res.status, 429);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /required fields/);
 });
 
 test('cron: the read meter settles after the scheduled work, not before', async () => {

@@ -408,11 +408,12 @@ const credibilityItems = [
           return;
         }
 
-        // The contact Worker requires a Turnstile token on every submission.
+        // A missing check never blocks the request (owner ruling 2026-12-16): the second press sends anyway, marked SUSPECT.
         var verification = form.querySelector('.dolphin-turnstile');
         var turnstileToken = (form.querySelector('[name="cf-turnstile-response"]') || {}).value;
-        if (!turnstileToken) {
-          showError('Please complete the security verification above the button, or call (248) 820-5840.');
+        if (!turnstileToken && form.dataset.verifyAsked !== '1') {
+          form.dataset.verifyAsked = '1';
+          showError('Please complete the security verification above the button. If it will not load, press the button again and your request will still reach us.');
           if (verification) verification.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }

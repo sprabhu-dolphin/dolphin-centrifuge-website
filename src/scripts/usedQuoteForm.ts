@@ -75,8 +75,10 @@ export async function submitUsedQuote(
     return { status: 'invalid_input', submitted: false, message: invalid };
   }
   const token = control(form, 'cf-turnstile-response')?.value ?? '';
-  if (!token) {
-    const message = 'Complete the security verification in the quote form, then send again.';
+  // A missing check never blocks the request (owner ruling 2026-12-16): the second press sends anyway, marked SUSPECT.
+  if (!token && form.dataset.verifyAsked !== 'true') {
+    form.dataset.verifyAsked = 'true';
+    const message = 'Complete the security verification in the quote form. If it will not load, press the button again and your request will still reach us.';
     showMessage(form, 'error', message);
     form.querySelector('.dolphin-turnstile')?.scrollIntoView?.({ block: 'center' });
     return { status: 'verification_required', submitted: false, message };

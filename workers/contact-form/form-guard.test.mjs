@@ -74,7 +74,7 @@ test('read share: once used up the dashboard still answers (owner order 2026-12-
   assert.ok(beacon.status === 200 || beacon.status === 204, 'beacons never fail the visitor (status ' + beacon.status + ')');
 });
 
-test('read share: the dashboard is never refused (owner order 2026-12-16); the beacons stop at the full 300,000', async () => {
+test('read share: nothing is refused for it, the dashboard (owner order 2026-12-16) and the beacons (owner ruling 2026-12-16)', async () => {
   const token = 'test-token';
   const hash = Buffer.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).toString('hex');
   const today = new Date().toISOString().slice(0, 10);
@@ -99,11 +99,8 @@ test('read share: the dashboard is never refused (owner order 2026-12-16); the b
   };
   const original = console.error; console.error = () => {};
   try {
-    assert.deepEqual(await scenario(240000), { admin: 200, beacon: 'recorded' });
-    assert.deepEqual(await scenario(260000), { admin: 200, beacon: 'recorded' }, 'past the old 250,000 the dashboard still answers');
-    const full = await scenario(300000);
-    assert.equal(full.admin, 200, 'the dashboard answers even with the whole share used');
-    assert.equal(full.beacon, 'read_share');
-    assert.equal((await scenario(50000000)).admin, 200);
+    for (const used of [240000, 260000, 300000, 2500000, 50000000]) {
+      assert.deepEqual(await scenario(used), { admin: 200, beacon: 'recorded' }, 'nothing refused at ' + used);
+    }
   } finally { console.error = original; }
 });

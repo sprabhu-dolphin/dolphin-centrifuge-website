@@ -52,13 +52,7 @@ export async function checkBeaconRequest(request, env) {
   if (Number.isFinite(length) && length > BEACON_MAX_BODY_BYTES) return { ok: false, status: 413, reason: 'too_large' };
   if (!isAllowedBeaconOrigin(request)) return { ok: false, status: 403, reason: 'origin' };
   if (looksLikeBot(request)) return { ok: false, status: 403, reason: 'bot' };
-  if (env.BEACON_LIMIT && typeof env.BEACON_LIMIT.limit === 'function') {
-    const key = request.headers.get('CF-Connecting-IP') || 'unknown';
-    try {
-      const { success } = await env.BEACON_LIMIT.limit({ key });
-      if (!success) return { ok: false, status: 429, reason: 'rate' };
-    } catch { /* the limiter is a courtesy; the daily budget below is the real guard */ }
-  }
+  // Owner ruling 2026-12-16: no per-address rate limit on beacons (the Cloudflare flood guard still stops floods at the edge).
   return { ok: true };
 }
 

@@ -9,8 +9,9 @@
 // Counters live in usage_meter (kinds 'form', 'form-notsaved', 'form-summary'; rows_written holds the count). The counters fail OPEN
 // for emails (if D1 cannot count, the email is sent) and closed for storing (if D1 cannot count, it cannot store either).
 
-export const FORM_STORE_DAILY_DEFAULT = 200;
-export const FORM_NOTSAVED_EMAIL_DAILY_DEFAULT = 40;
+// Raised 2026-12-16 (owner ruling) from 200 and 40.
+export const FORM_STORE_DAILY_DEFAULT = 2000;
+export const FORM_NOTSAVED_EMAIL_DAILY_DEFAULT = 400;
 
 const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 const limit = (env, name, fallback) => {
