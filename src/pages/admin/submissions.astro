@@ -1,5 +1,7 @@
 ---
 // Admin Dashboard - Dolphin Centrifuge Submissions
+// Ship log + weekly Bing AI numbers for the Search & AI view (src/data/site-changes.mjs: add a line whenever something ships).
+import { SITE_CHANGES, WEEKLY_VISIBILITY } from '../../data/site-changes.mjs';
 // NO-INDEX: This page is hidden from search engines
 // Password protected via sessionStorage + Worker Bearer token
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
@@ -8,6 +10,8 @@ const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
     : '/_f' // same origin: Cloudflare routes dolphincentrifuge.com/_f/* to the contact Worker
 )).replace(/\/$/, '');
 const isDevDashboard = import.meta.env.DEV;
+const siteChanges = SITE_CHANGES;
+const weeklyVisibility = WEEKLY_VISIBILITY;
 ---
 <!DOCTYPE html>
 <html lang="en">
@@ -305,6 +309,49 @@ const isDevDashboard = import.meta.env.DEV;
     .sc-pages-table .pg-path { color: #16335c; word-break: break-all; }
 
     /* Section panels (one visible at a time) */
+    /* Dashboard-wide notice (e.g. the daily database-read share is used up) */
+    .sc-alert { background: #fff8e1; border: 1px solid #f0d27a; color: #5c4400; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 0.88rem; }
+    /* ── Search & AI view ─────────────────────────────────────── */
+    .seo-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+    .seo-intro { margin: 0; color: #4a5a6c; font-size: 0.86rem; max-width: 760px; }
+    .seo-range { font-size: 0.8rem; color: #6a7a8c; display: flex; gap: 6px; align-items: center; }
+    .seo-card { background: #fff; border: 1px solid #e3e9f0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+    .seo-card h2 { font-size: 1rem; color: #16335c; margin: 0 0 4px; }
+    .seo-card .seo-sub { font-size: 0.78rem; color: #6a7a8c; margin: 0 0 10px; }
+    .seo-chart { position: relative; }
+    .seo-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .seo-chart .grid { stroke: #eef2f6; stroke-width: 1; }
+    .seo-chart .axis-text { fill: #8a98a8; font-size: 10px; }
+    .seo-chart .title-text { fill: #16335c; font-size: 11px; font-weight: 700; }
+    .seo-chart .line { fill: none; stroke: #1f4575; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .seo-chart .daily { fill: #c9d6e6; }
+    .seo-chart .marker { stroke: #b0721a; stroke-width: 1; stroke-dasharray: 3 3; }
+    .seo-chart .marker.sel { stroke: #b0721a; stroke-width: 2; stroke-dasharray: none; }
+    .seo-chart .marker-dot { fill: #fff; stroke: #b0721a; stroke-width: 1.5; }
+    .seo-chart .marker-num { fill: #7a4d0f; font-size: 9px; font-weight: 700; text-anchor: middle; }
+    .seo-chart .cross { stroke: #16335c; stroke-width: 1; opacity: 0.35; }
+    .seo-chart .hit { fill: transparent; cursor: crosshair; }
+    .seo-tip { position: absolute; pointer-events: none; background: #16335c; color: #fff; font-size: 0.75rem; padding: 6px 8px; border-radius: 6px; white-space: nowrap; z-index: 5; box-shadow: 0 2px 8px rgba(0,0,0,0.18); }
+    .seo-tip .muted { color: #b8c7da; }
+    .seo-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .seo-table th, .seo-table td { padding: 6px 8px; border-bottom: 1px solid #eef2f6; text-align: left; vertical-align: middle; }
+    .seo-table th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.03em; color: #6a7a8c; white-space: nowrap; }
+    .seo-table td.num, .seo-table th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .seo-table tr.clickable { cursor: pointer; }
+    .seo-table tr.clickable:hover td, .seo-table tr.sel td { background: #f4f8fd; }
+    .seo-table .pg { color: #16335c; word-break: break-all; font-size: 0.76rem; }
+    .seo-table .kw-tracked { color: #b0721a; font-weight: 700; }
+    .seo-up { color: #1f7a3d; font-weight: 700; }
+    .seo-down { color: #b42318; font-weight: 700; }
+    .seo-flat { color: #8a98a8; }
+    .seo-kind { display: inline-block; font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding: 1px 6px; border-radius: 4px; background: #eef2f6; color: #4a5a6c; }
+    .seo-num-badge { display: inline-block; min-width: 18px; text-align: center; font-size: 0.7rem; font-weight: 700; color: #7a4d0f; border: 1.5px solid #b0721a; border-radius: 9px; padding: 0 4px; }
+    .seo-spark { vertical-align: middle; }
+    .seo-spark polyline { fill: none; stroke: #1f4575; stroke-width: 1.5; }
+    .seo-note { font-size: 0.75rem; color: #6a7a8c; margin-top: 8px; }
+    .seo-ba { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 10px; }
+    .seo-ba-box { border: 1px solid #e3e9f0; border-radius: 8px; padding: 10px 12px; }
+    .seo-ba-box h3 { margin: 0 0 6px; font-size: 0.8rem; color: #16335c; }
     .sc-panel { display: none; }
     .sc-panel.active { display: block; }
 
@@ -1286,6 +1333,9 @@ const isDevDashboard = import.meta.env.DEV;
         <button type="button" class="sc-nav-item" data-view="pages">
           <span class="sc-nav-ico">&#128196;</span>Pages
         </button>
+        <button type="button" class="sc-nav-item" data-view="seo">
+          <span class="sc-nav-ico">&#128200;</span>Search &amp; AI
+        </button>
         <button type="button" class="sc-nav-item" data-view="calls">
           <span class="sc-nav-ico">&#9742;</span>Phone Leads
         </button>
@@ -1315,6 +1365,7 @@ const isDevDashboard = import.meta.env.DEV;
       </div>
 
       <div class="sc-body">
+        <div id="sc-alert" class="sc-alert" role="status" hidden></div>
         <div id="summary-tiles" class="sc-tiles"></div>
         <div class="sc-toolbar">
           <input type="search" id="search-input" name="dashboard-search" autocomplete="off" data-lpignore="true" data-1p-ignore placeholder="Search by name, company, email, fluid…" />
@@ -1384,6 +1435,22 @@ const isDevDashboard = import.meta.env.DEV;
           </div>
           <div id="leads-pager" class="sc-pager"></div>
         </section>
+
+        <!-- Search & AI: Google Search Console trend with ship markers, keyword positions, before/after -->
+        <section class="sc-panel" id="panel-seo">
+          <h1 class="sc-section-title">Search &amp; AI</h1>
+          <div class="seo-head">
+            <p class="seo-intro">Google's own numbers from Search Console (same for everyone, not personalized). Numbered markers are site changes on the day they went live.</p>
+            <label class="seo-range">Window
+              <select id="seo-days" class="sc-select" title="How many days of Search Console data to show">
+                <option value="90">90 days</option>
+                <option value="120" selected>120 days</option>
+                <option value="180">180 days</option>
+              </select>
+            </label>
+          </div>
+          <div id="seo-container" class="loading">Open this view to load Search Console data.</div>
+        </section>
       </div>
     </div>
   </div>
@@ -1400,7 +1467,7 @@ const isDevDashboard = import.meta.env.DEV;
     </div>
   </div>
 
-  <script define:vars={{ contactWorkerBaseUrl, isDevDashboard }}>
+  <script define:vars={{ contactWorkerBaseUrl, isDevDashboard, siteChanges, weeklyVisibility }}>
     // ── Config ────────────────────────────────────────────────
     const WORKER_URL = contactWorkerBaseUrl;
     const SESSION_KEY = 'dc_admin_token';
@@ -1543,8 +1610,11 @@ const isDevDashboard = import.meta.env.DEV;
           applySearch();
           loadVisitors(token);
           loadSummary(token);
-          loadPages(token);
+          refreshPagesIfOpen(token);
           loadCalls(token);
+        } else if (resp.status === 503) {
+          const j = await resp.json().catch(() => ({}));
+          loginError.textContent = j.error || 'The dashboard is paused for today. Please try again after 7 PM Eastern.';
         } else {
           loginError.textContent = 'Server error. Please try again.';
         }
@@ -1556,6 +1626,19 @@ const isDevDashboard = import.meta.env.DEV;
       loginBtn.disabled = false;
     }
 
+    // ── Notice when the Worker pauses the dashboard (daily database-read share used up) ──
+    const dashboardAlert = document.getElementById('sc-alert');
+    function clearDashboardAlert() { if (dashboardAlert) { dashboardAlert.hidden = true; dashboardAlert.textContent = ''; } }
+    async function noteReadShare(resp) {
+      if (!resp || resp.status !== 503) return false;
+      const j = await resp.clone().json().catch(() => ({}));
+      if (dashboardAlert) {
+        dashboardAlert.textContent = j.error || 'The dashboard has used its share of the database reads for today. Please try again after 7 PM Eastern.';
+        dashboardAlert.hidden = false;
+      }
+      return true;
+    }
+
     // ── Load submissions ───────────────────────────────────────
     async function loadSubmissions(token) {
       try {
@@ -1563,6 +1646,12 @@ const isDevDashboard = import.meta.env.DEV;
           headers: { 'Authorization': `Bearer ${token}` }
         });
         if (resp.status === 401) { logout(); return; }
+        if (await noteReadShare(resp)) {
+          tableContainer.innerHTML = '<div class="empty">Paused for today: see the note at the top.</div>';
+          countBadge.textContent = 'Paused';
+          return;
+        }
+        clearDashboardAlert();
         const json = await resp.json();
         allData = json.data || [];
         dataTruncated = !!json.truncated;
@@ -1570,7 +1659,7 @@ const isDevDashboard = import.meta.env.DEV;
         applySearch();
         loadVisitors(token);
         loadSummary(token);
-        loadPages(token);
+        refreshPagesIfOpen(token);
         loadCalls(token);
       } catch (err) {
         tableContainer.innerHTML = '<div class="empty">Failed to load data. Check your connection.</div>';
@@ -1642,7 +1731,7 @@ const isDevDashboard = import.meta.env.DEV;
         const resp = await fetch(`${WORKER_URL}/admin/summary${rangeQuery()}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
-        if (!resp.ok) { if (summaryTiles) summaryTiles.innerHTML = ''; return; }
+        if (!resp.ok) { await noteReadShare(resp); if (summaryTiles) summaryTiles.innerHTML = ''; return; }
         const json = await resp.json();
         if (!json || json.success !== true) { if (summaryTiles) summaryTiles.innerHTML = ''; return; }
         renderSummary(json);
@@ -1682,13 +1771,26 @@ const isDevDashboard = import.meta.env.DEV;
       pagesContainer.innerHTML = `<table class="sc-pages-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>${cap}`;
     }
 
+    // The Pages report is the dashboard's most expensive read (three scans of every page view in the range), so it
+    // loads only when the Pages view is open, once per date range. Before 2026-12-16 every dashboard load ran it.
+    let pagesLoadedFor = '';
+    function refreshPagesIfOpen(token) {
+      pagesLoadedFor = '';
+      if (activeView === 'pages') loadPages(token);
+    }
     async function loadPages(token) {
       if (!token) return;
+      pagesLoadedFor = rangeQuery();
+      if (pagesContainer) pagesContainer.innerHTML = '<div class="loading">Loading pages…</div>';
       try {
         const resp = await fetch(`${WORKER_URL}/admin/pages${rangeQuery()}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
-        if (!resp.ok) { pagesData = { top: [], entry: [], exit: [] }; renderPages(); return; }
+        if (!resp.ok) {
+          pagesLoadedFor = '';
+          await noteReadShare(resp);
+          pagesData = { top: [], entry: [], exit: [] }; renderPages(); return;
+        }
         const json = await resp.json();
         pagesData = { top: json.top || [], entry: json.entry || [], exit: json.exit || [] };
         renderPages();
@@ -3016,6 +3118,8 @@ const isDevDashboard = import.meta.env.DEV;
     const panelSubmissions = document.getElementById('panel-submissions');
     const panelPages = document.getElementById('panel-pages');
     const panelCalls = document.getElementById('panel-calls');
+    const panelSeo = document.getElementById('panel-seo');
+    const scToolbar = document.querySelector('.sc-toolbar');
     const activityTitle = document.getElementById('activity-title');
 
     function setView(view) {
@@ -3026,6 +3130,11 @@ const isDevDashboard = import.meta.env.DEV;
       panelSubmissions.classList.toggle('active', view === 'submissions');
       if (panelPages) panelPages.classList.toggle('active', view === 'pages');
       if (panelCalls) panelCalls.classList.toggle('active', view === 'calls');
+      if (panelSeo) panelSeo.classList.toggle('active', view === 'seo');
+      // The date range, search box and rows-per-page do not apply to the Search & AI view (it has its own window).
+      if (scToolbar) scToolbar.style.display = view === 'seo' ? 'none' : '';
+      if (view === 'pages' && pagesLoadedFor !== rangeQuery()) loadPages(currentToken());
+      if (view === 'seo') loadSeo(false);
       knownOnly = (view === 'known');
       if (activityTitle) {
         activityTitle.textContent = knownOnly ? 'Known visitors' : 'Visitor activity';
@@ -3046,6 +3155,408 @@ const isDevDashboard = import.meta.env.DEV;
         renderPages();
       });
     });
+
+    // ── Search & AI view (Search Console trend, ship markers, keyword positions, before/after) ──
+    // Data: GET /admin/api/seo-trend (BigQuery Search Console bulk export, no database reads, cached 1 hour by the Worker).
+    // Ship markers: src/data/site-changes.mjs, embedded at build time.
+    const seoContainer = document.getElementById('seo-container');
+    const seoDaysSel = document.getElementById('seo-days');
+    const SEO_CHANGES = (Array.isArray(siteChanges) ? siteChanges : [])
+      .slice()
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .map((c, i) => ({ ...c, n: i + 1 }));
+    let seoData = null;
+    let seoLoadedFor = '';
+    let seoSelected = null;
+
+    function seoAddDays(iso, n) {
+      const d = new Date(`${iso}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    }
+    function seoDayDiff(a, b) {
+      return Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000);
+    }
+    function seoAgg(rows) {
+      let clicks = 0, impressions = 0, posSum = 0;
+      for (const r of rows) {
+        const im = Number(r.impressions) || 0;
+        clicks += Number(r.clicks) || 0;
+        impressions += im;
+        posSum += (Number(r.position) || 0) * im;
+      }
+      return { clicks, impressions, position: impressions ? posSum / impressions : null };
+    }
+    function seoIn(rows, from, to) { return rows.filter(r => r.d >= from && r.d <= to); }
+    function seoFmtPos(p) { return p == null ? '-' : p.toFixed(1); }
+    function seoFmtDay(iso) {
+      const d = new Date(`${iso}T00:00:00Z`);
+      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    }
+    // Position: lower is better, so a drop in the number is a gain.
+    function seoPosDelta(before, after) {
+      if (before == null || after == null) return '<span class="seo-flat">-</span>';
+      const d = before - after;
+      if (Math.abs(d) < 0.05) return '<span class="seo-flat">0.0</span>';
+      return d > 0
+        ? `<span class="seo-up" title="Moved up">&#9650; ${d.toFixed(1)}</span>`
+        : `<span class="seo-down" title="Moved down">&#9660; ${(-d).toFixed(1)}</span>`;
+    }
+    function seoPctDelta(before, after) {
+      if (!before) return after ? '<span class="seo-up">new</span>' : '<span class="seo-flat">-</span>';
+      const d = ((after - before) / before) * 100;
+      if (Math.abs(d) < 0.5) return '<span class="seo-flat">0%</span>';
+      return d > 0 ? `<span class="seo-up">+${d.toFixed(0)}%</span>` : `<span class="seo-down">${d.toFixed(0)}%</span>`;
+    }
+    function seoPath(url) {
+      try { return new URL(url).pathname; } catch { return String(url || ''); }
+    }
+
+    async function loadSeo(force) {
+      const token = currentToken();
+      if (!token || !seoContainer) return;
+      const days = seoDaysSel ? seoDaysSel.value : '120';
+      if (!force && seoLoadedFor === days && seoData) return;
+      seoLoadedFor = days;
+      seoContainer.className = 'loading';
+      seoContainer.textContent = 'Loading Search Console data…';
+      try {
+        const resp = await fetch(`${WORKER_URL}/admin/api/seo-trend?days=${encodeURIComponent(days)}`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (resp.status === 401) { logout(); return; }
+        if (resp.status === 404 || resp.status === 405) {
+          seoContainer.className = 'empty';
+          seoContainer.textContent = 'The Search & AI data feed is not live yet. It starts working after the next deploy of the forms Worker.';
+          seoLoadedFor = '';
+          return;
+        }
+        const json = await resp.json().catch(() => ({}));
+        if (!resp.ok || json.success !== true) {
+          seoContainer.className = 'empty';
+          seoContainer.textContent = `Search Console data could not be loaded${json.error ? `: ${json.error}` : ''}.`;
+          seoLoadedFor = '';
+          return;
+        }
+        seoData = json;
+        seoContainer.className = '';
+        renderSeo();
+      } catch (err) {
+        seoContainer.className = 'empty';
+        seoContainer.textContent = 'Search Console data could not be loaded. Check your connection.';
+        seoLoadedFor = '';
+      }
+    }
+
+    // One measure per chart (no dual axes). Bars: daily value. Line: 7-day average.
+    function seoChart(id, title, dates, values, opts) {
+      // Ship markers: one label per date ("6-11" when several shipped that day), laid out in up to 3 rows so they never overlap.
+      const n = dates.length;
+      const W = 960, L = 46, R = 12, B = 22;
+      const pw = W - L - R;
+      const groups = [];
+      for (const c of SEO_CHANGES) {
+        const i = dates.indexOf(c.date);
+        if (i < 0) continue;
+        const g = groups.find(x => x.i === i);
+        if (g) g.items.push(c); else groups.push({ i, items: [c] });
+      }
+      const rowEnds = [];
+      for (const g of groups) {
+        g.text = g.items.length === 1 ? String(g.items[0].n) : `${g.items[0].n}-${g.items[g.items.length - 1].n}`;
+        g.w = 12 + g.text.length * 6.5;
+        g.lx = L + (n <= 1 ? pw / 2 : (g.i * pw) / (n - 1));
+        g.cx = Math.min(W - g.w / 2, Math.max(L + g.w / 2, g.lx));
+        let row = rowEnds.findIndex(end => g.cx - g.w / 2 > end + 4);
+        if (row < 0) row = rowEnds.length < 3 ? rowEnds.length : rowEnds.indexOf(Math.min(...rowEnds));
+        rowEnds[row] = g.cx + g.w / 2;
+        g.row = row;
+      }
+      const markerRows = Math.max(1, rowEnds.length);
+      const T = 22 + markerRows * 16, H = T + 124 + B;
+      const ph = H - T - B;
+      const avg = values.map((_, i) => {
+        const win = values.slice(Math.max(0, i - 6), i + 1).filter(v => v != null);
+        if (opts.weights) {
+          const ws = opts.weights.slice(Math.max(0, i - 6), i + 1);
+          let s = 0, w = 0;
+          values.slice(Math.max(0, i - 6), i + 1).forEach((v, k) => { if (v != null) { s += v * (ws[k] || 0); w += ws[k] || 0; } });
+          return w ? s / w : null;
+        }
+        return win.length ? win.reduce((a, b) => a + b, 0) / win.length : null;
+      });
+      const present = values.filter(v => v != null).concat(avg.filter(v => v != null));
+      let lo = opts.invert ? Math.max(1, Math.floor(Math.min(...present, 1e9))) : 0;
+      let hi = Math.max(...present, opts.invert ? lo + 1 : 1);
+      if (!opts.invert) hi = hi * 1.08;
+      else hi = Math.ceil(hi + 0.5);
+      const x = i => L + (n <= 1 ? pw / 2 : (i * pw) / (n - 1));
+      const y = v => opts.invert ? T + ((v - lo) / (hi - lo || 1)) * ph : T + ph - (v / (hi || 1)) * ph;
+      const ticks = 4;
+      let grid = '';
+      for (let k = 0; k <= ticks; k++) {
+        const v = lo + ((hi - lo) * k) / ticks;
+        const yy = y(v);
+        grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}"/>`;
+        grid += `<text class="axis-text" x="${L - 6}" y="${(yy + 3).toFixed(1)}" text-anchor="end">${opts.fmt(v, hi - lo)}</text>`;
+      }
+      let xl = '';
+      const step = Math.max(1, Math.round(n / 8));
+      for (let i = 0; i < n; i += step) xl += `<text class="axis-text" x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${seoFmtDay(dates[i])}</text>`;
+      let bars = '';
+      if (!opts.invert) {
+        const bw = Math.max(1, pw / Math.max(n, 1) - 2);
+        values.forEach((v, i) => {
+          if (v == null || v <= 0) return;
+          const top = y(v);
+          bars += `<rect class="daily" x="${(x(i) - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${(T + ph - top).toFixed(1)}" rx="1"/>`;
+        });
+      }
+      const pts = avg.map((v, i) => (v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(' ');
+      let markers = '', markerLabels = '';
+      for (const g of groups) {
+        const sel = g.items.some(c => c.n === seoSelected) ? ' sel' : '';
+        const xx = g.cx.toFixed(1);
+        const lx = g.lx.toFixed(1);
+        const cy = T - 10 - g.row * 16;
+        markers += `<polyline class="marker${sel}" fill="none" points="${xx},${cy + 7} ${lx},${cy + 9} ${lx},${T + ph}"/>`;
+        const tip = g.items.map(c => `#${c.n} ${c.date}: ${c.label}`).join('\n');
+        markerLabels += `<g class="seo-marker" data-change="${g.items[0].n}" style="cursor:pointer">${'<'}title>${esc(tip)}${'<'}/title><rect class="marker-dot" x="${(g.cx - g.w / 2).toFixed(1)}" y="${cy - 7}" width="${g.w}" height="14" rx="7"/><text class="marker-num" x="${xx}" y="${cy + 3}">${g.text}</text></g>`;
+      }
+      return `<div class="seo-chart" data-chart="${id}">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">
+          <text class="title-text" x="${L}" y="11">${esc(title)}</text>
+          ${grid}${bars}
+          <polyline class="line" points="${pts}"/>
+          ${markers}${markerLabels}
+          <line class="cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>
+          <rect class="hit" x="${L}" y="${T}" width="${pw}" height="${ph}" data-n="${n}" data-l="${L}" data-pw="${pw}" data-w="${W}"/>
+        </svg>
+      </div>`;
+    }
+
+    function seoChartData() {
+      const daily = seoData.daily || [];
+      const byDay = new Map(daily.map(r => [r.d, r]));
+      const dates = [];
+      for (let d = seoData.window.start; d <= (seoData.max_data_date || seoData.window.end); d = seoAddDays(d, 1)) dates.push(d);
+      const rows = dates.map(d => byDay.get(d) || null);
+      return { dates, rows };
+    }
+
+    function seoKeywordStats() {
+      const max = seoData.max_data_date;
+      const byQuery = new Map();
+      for (const r of seoData.keywords || []) {
+        if (!byQuery.has(r.query)) byQuery.set(r.query, []);
+        byQuery.get(r.query).push(r);
+      }
+      const tracked = seoData.tracked || [];
+      for (const q of tracked) if (!byQuery.has(q)) byQuery.set(q, []);
+      const weeks = Math.min(16, Math.floor((seoDayDiff(seoData.window.start, max) + 1) / 7));
+      const out = [];
+      for (const [query, rows] of byQuery) {
+        const last7 = seoAgg(seoIn(rows, seoAddDays(max, -6), max));
+        const prior7 = seoAgg(seoIn(rows, seoAddDays(max, -13), seoAddDays(max, -7)));
+        const ago4 = seoAgg(seoIn(rows, seoAddDays(max, -34), seoAddDays(max, -28)));
+        const last28 = seoAgg(seoIn(rows, seoAddDays(max, -27), max));
+        const weekly = [];
+        for (let w = weeks - 1; w >= 0; w--) {
+          const end = seoAddDays(max, -7 * w);
+          weekly.push(seoAgg(seoIn(rows, seoAddDays(end, -6), end)).position);
+        }
+        out.push({ query, tracked: tracked.includes(query), last7, prior7, ago4, last28, weekly, url: (seoData.keyword_urls || {})[query] || '' });
+      }
+      out.sort((a, b) => (a.tracked !== b.tracked ? (a.tracked ? -1 : 1)
+        : a.tracked ? tracked.indexOf(a.query) - tracked.indexOf(b.query)
+        : b.last28.impressions - a.last28.impressions));
+      return { rows: out, weeks };
+    }
+
+    function seoSpark(values) {
+      const pts = values.map((v, i) => [i, v]).filter(p => p[1] != null);
+      if (pts.length < 2) return '<span class="seo-flat">-</span>';
+      const W = 90, H = 22;
+      const lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
+      const n = values.length;
+      const line = pts.map(([i, v]) => `${((i * (W - 4)) / Math.max(1, n - 1) + 2).toFixed(1)},${(2 + ((v - lo) / (hi - lo || 1)) * (H - 4)).toFixed(1)}`).join(' ');
+      return `<svg class="seo-spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${line}"/></svg>`;
+    }
+
+    function seoBeforeAfter(change) {
+      const max = seoData.max_data_date;
+      const afterDays = Math.min(14, seoDayDiff(change.date, max));
+      if (afterDays < 1) return `<div class="seo-note">#${change.n} went live ${esc(change.date)}. Google has no data after that day yet (it lags about 2 days).</div>`;
+      const aFrom = seoAddDays(change.date, 1), aTo = seoAddDays(change.date, afterDays);
+      const bTo = seoAddDays(change.date, -1), bFrom = seoAddDays(change.date, -afterDays);
+      const box = (title, rows) => {
+        const b = seoAgg(seoIn(rows, bFrom, bTo)), a = seoAgg(seoIn(rows, aFrom, aTo));
+        return `<div class="seo-ba-box"><h3>${title}</h3>
+          <table class="seo-table"><thead><tr><th></th><th class="num">Before</th><th class="num">After</th><th class="num">Change</th></tr></thead><tbody>
+          <tr><td>Clicks</td><td class="num">${fmtNum(b.clicks)}</td><td class="num">${fmtNum(a.clicks)}</td><td class="num">${seoPctDelta(b.clicks, a.clicks)}</td></tr>
+          <tr><td>Impressions</td><td class="num">${fmtNum(b.impressions)}</td><td class="num">${fmtNum(a.impressions)}</td><td class="num">${seoPctDelta(b.impressions, a.impressions)}</td></tr>
+          <tr><td>Avg position</td><td class="num">${seoFmtPos(b.position)}</td><td class="num">${seoFmtPos(a.position)}</td><td class="num">${seoPosDelta(b.position, a.position)}</td></tr>
+          </tbody></table></div>`;
+      };
+      let html = `<div class="seo-ba">${box('Whole site', seoData.daily || [])}`;
+      const paths = Array.isArray(change.pages) ? change.pages : [];
+      if (paths.length) {
+        const rows = (seoData.pages || []).filter(r => paths.includes(seoPath(r.url)));
+        html += rows.length
+          ? box(paths.length === 1 ? esc(paths[0]) : `The ${paths.length} pages it touched`, rows)
+          : `<div class="seo-ba-box"><h3>Pages it touched</h3><div class="seo-note">Not among the top 60 pages in Google for this window, so there is no per-page data.</div></div>`;
+      }
+      html += '</div>';
+      const overlap = SEO_CHANGES.filter(c => c.n !== change.n && c.date >= bFrom && c.date <= aTo);
+      const dayWord = afterDays === 1 ? 'day' : 'days';
+      html += `<div class="seo-note">${afterDays} ${dayWord} before (${seoFmtDay(bFrom)} to ${seoFmtDay(bTo)}) vs ${afterDays} ${dayWord} after (${seoFmtDay(aFrom)} to ${seoFmtDay(aTo)}), launch day left out.`
+        + (afterDays < 14 ? ' The after window grows as Google reports more days.' : '')
+        + (overlap.length ? ` Also shipped inside these windows: ${overlap.map(c => `#${c.n}`).join(', ')}, so their effects overlap.` : '')
+        + ' Seasonality and Google updates move these numbers too.</div>';
+      return html;
+    }
+
+    function renderSeo() {
+      if (!seoData || !seoContainer) return;
+      const { dates, rows } = seoChartData();
+      const clicks = rows.map(r => (r ? Number(r.clicks) || 0 : null));
+      const impr = rows.map(r => (r ? Number(r.impressions) || 0 : null));
+      const pos = rows.map(r => (r && r.position != null ? Number(r.position) : null));
+      const max = seoData.max_data_date;
+      const inWindow = SEO_CHANGES.filter(c => c.date >= seoData.window.start);
+      const kw = seoKeywordStats();
+      const tracked = kw.rows.filter(r => r.tracked);
+
+      // Weekly snapshot: 7-day blocks ending on the latest Google day.
+      const snapWeeks = Math.min(8, kw.weeks);
+      let snapRows = '';
+      for (let w = 0; w < snapWeeks; w++) {
+        const end = seoAddDays(max, -7 * w), start = seoAddDays(end, -6);
+        const site = seoAgg(seoIn(seoData.daily || [], start, end));
+        let top3 = 0, top10 = 0;
+        for (const t of tracked) {
+          const rowsQ = (seoData.keywords || []).filter(r => r.query === t.query);
+          const p = seoAgg(seoIn(rowsQ, start, end)).position;
+          if (p != null && p <= 3.5) top3++;
+          if (p != null && p <= 10.5) top10++;
+        }
+        const shipped = SEO_CHANGES.filter(c => c.date >= start && c.date <= end).map(c => `<span class="seo-num-badge">${c.n}</span>`).join(' ');
+        snapRows += `<tr><td>${seoFmtDay(start)} to ${seoFmtDay(end)}</td><td class="num">${fmtNum(site.clicks)}</td><td class="num">${fmtNum(site.impressions)}</td><td class="num">${seoFmtPos(site.position)}</td><td class="num">${top3} / ${tracked.length}</td><td class="num">${top10} / ${tracked.length}</td><td>${shipped || '<span class="seo-flat">-</span>'}</td></tr>`;
+      }
+
+      const kwRows = kw.rows.map(r => `<tr>
+          <td>${r.tracked ? '<span class="kw-tracked" title="Tracked keyword">&#9733;</span> ' : ''}${esc(r.query)}</td>
+          <td class="pg">${r.url ? esc(seoPath(r.url)) : '<span class="seo-flat">-</span>'}</td>
+          <td class="num"><strong>${seoFmtPos(r.last7.position)}</strong></td>
+          <td class="num">${seoFmtPos(r.prior7.position)}</td>
+          <td class="num">${seoPosDelta(r.prior7.position, r.last7.position)}</td>
+          <td class="num">${seoFmtPos(r.ago4.position)}</td>
+          <td>${seoSpark(r.weekly)}</td>
+          <td class="num">${fmtNum(r.last28.clicks)}</td>
+          <td class="num">${fmtNum(r.last28.impressions)}</td>
+        </tr>`).join('');
+
+      // Top pages: last 7 vs prior 7 days.
+      const byUrl = new Map();
+      for (const r of seoData.pages || []) { if (!byUrl.has(r.url)) byUrl.set(r.url, []); byUrl.get(r.url).push(r); }
+      const pageStats = [...byUrl].map(([url, rs]) => ({
+        url, last28: seoAgg(seoIn(rs, seoAddDays(max, -27), max)),
+        last7: seoAgg(seoIn(rs, seoAddDays(max, -6), max)), prior7: seoAgg(seoIn(rs, seoAddDays(max, -13), seoAddDays(max, -7))),
+      })).sort((a, b) => b.last28.impressions - a.last28.impressions).slice(0, 25);
+      const pageRows = pageStats.map(p => `<tr><td class="pg">${esc(seoPath(p.url))}</td><td class="num">${fmtNum(p.last28.clicks)}</td><td class="num">${fmtNum(p.last28.impressions)}</td><td class="num"><strong>${seoFmtPos(p.last7.position)}</strong></td><td class="num">${seoFmtPos(p.prior7.position)}</td><td class="num">${seoPosDelta(p.prior7.position, p.last7.position)}</td></tr>`).join('');
+
+      const changeRows = SEO_CHANGES.slice().reverse().map(c => `<tr class="clickable${seoSelected === c.n ? ' sel' : ''}" data-change="${c.n}">
+          <td><span class="seo-num-badge">${c.n}</span></td><td class="num">${esc(c.date)}</td>
+          <td>${esc(c.label)}</td><td><span class="seo-kind">${esc(c.kind || '')}</span></td>
+          <td class="pg">${Array.isArray(c.pages) && c.pages.length ? c.pages.map(esc).join('<br>') : '<span class="seo-flat">site-wide</span>'}</td>
+          <td class="pg">${esc(c.ref || '')}</td></tr>`).join('');
+      const sel = SEO_CHANGES.find(c => c.n === seoSelected);
+
+      const bing = (Array.isArray(weeklyVisibility) ? weeklyVisibility : []).slice().reverse().map(b => `<tr><td>${esc(b.week)}</td><td class="num">${b.bing_ai_citations_3m == null ? '-' : fmtNum(b.bing_ai_citations_3m)}</td><td class="num">${b.bing_cited_pages_per_day == null ? '-' : fmtNum(b.bing_cited_pages_per_day)}</td><td>${esc(b.note || '')}</td></tr>`).join('');
+
+      const pulled = seoData.pulled_at ? new Date(seoData.pulled_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+      seoContainer.innerHTML = `
+        <div class="seo-note" style="margin:0 0 10px">Google data through <strong>${esc(seoFmtDay(max))}</strong> (Google runs about 2 days behind)${pulled ? `, last export ${esc(pulled)}` : ''}. ${inWindow.length} change${inWindow.length === 1 ? '' : 's'} in this window.</div>
+        <div class="seo-card">
+          <h2>Google trend with ship dates</h2>
+          <p class="seo-sub">Bars: each day. Line: 7-day average. Position: lower is better, so the chart puts #1 at the top. Click a numbered marker for before/after.</p>
+          ${seoChart('clicks', 'Clicks from Google per day', dates, clicks, { fmt: v => fmtNum(Math.round(v)) })}
+          ${seoChart('impr', 'Impressions per day', dates, impr, { fmt: v => fmtNum(Math.round(v)) })}
+          ${seoChart('pos', 'Average position (whole site)', dates, pos, { invert: true, weights: impr, fmt: (v, span) => v.toFixed(span < 8 ? 1 : 0) })}
+        </div>
+        <div class="seo-card">
+          <h2>What changed, and what happened after</h2>
+          <p class="seo-sub">Every ship on record (src/data/site-changes.mjs). Click a row to compare equal windows before and after it.</p>
+          <div id="seo-ba">${sel ? `<h3 style="margin:4px 0 0;font-size:0.9rem;color:#16335c">#${sel.n} ${esc(sel.label)}</h3>${seoBeforeAfter(sel)}` : '<div class="seo-note">Pick a change below or a numbered marker above.</div>'}</div>
+          <div class="table-wrap" style="margin:12px 0 0"><table class="seo-table"><thead><tr><th>#</th><th class="num">Live</th><th>Change</th><th>Kind</th><th>Pages</th><th>Ref</th></tr></thead><tbody>${changeRows}</tbody></table></div>
+        </div>
+        <div class="seo-card">
+          <h2>Keyword positions</h2>
+          <p class="seo-sub">&#9733; = tracked keyword, then the top searches we show up for. Position is Google's average for the week, the same for every searcher. Trend line: weekly position, higher on the line = better rank.</p>
+          <div class="table-wrap" style="margin:0"><table class="seo-table"><thead><tr><th>Search</th><th>Page Google shows</th><th class="num">Last 7 days</th><th class="num">Week before</th><th class="num">Change</th><th class="num">4 weeks ago</th><th>${kw.weeks}-week trend</th><th class="num">Clicks 28d</th><th class="num">Impr. 28d</th></tr></thead><tbody>${kwRows}</tbody></table></div>
+          <div class="seo-note">"-" means Google showed the site for that search too rarely to report (or not in the top 100).</div>
+        </div>
+        <div class="seo-card">
+          <h2>Weekly rank snapshot</h2>
+          <p class="seo-sub">The consistent weekly check: same source and method every week, no browser or sign-in effects.</p>
+          <table class="seo-table"><thead><tr><th>Week</th><th class="num">Clicks</th><th class="num">Impressions</th><th class="num">Avg position</th><th class="num">Tracked in top 3</th><th class="num">Tracked in top 10</th><th>Shipped</th></tr></thead><tbody>${snapRows}</tbody></table>
+        </div>
+        <div class="seo-card">
+          <h2>Top pages in Google</h2>
+          <p class="seo-sub">By impressions over the last 28 days.</p>
+          <table class="seo-table"><thead><tr><th>Page</th><th class="num">Clicks 28d</th><th class="num">Impr. 28d</th><th class="num">Pos. last 7d</th><th class="num">Week before</th><th class="num">Change</th></tr></thead><tbody>${pageRows}</tbody></table>
+        </div>
+        <div class="seo-card">
+          <h2>Bing AI citations</h2>
+          <p class="seo-sub">How often Copilot and Bing AI answers cite the site. Bing has no API for this yet, so the weekly ranking check copies it from Bing Webmaster Tools into src/data/site-changes.mjs.</p>
+          <table class="seo-table"><thead><tr><th>Week of</th><th class="num">Citations (3 months)</th><th class="num">Cited pages / day</th><th>Note</th></tr></thead><tbody>${bing || '<tr><td colspan="4" class="seo-flat">No entries yet.</td></tr>'}</tbody></table>
+        </div>`;
+      seoWireCharts(dates, { clicks, impr, pos });
+    }
+
+    function seoWireCharts(dates, series) {
+      const labels = { clicks: 'clicks', impr: 'impressions', pos: 'avg position' };
+      seoContainer.querySelectorAll('.seo-chart').forEach(wrap => {
+        const key = wrap.dataset.chart;
+        const svg = wrap.querySelector('svg');
+        const hit = wrap.querySelector('.hit');
+        const cross = wrap.querySelector('.cross');
+        let tip = null;
+        const n = Number(hit.dataset.n), L = Number(hit.dataset.l), pw = Number(hit.dataset.pw), W = Number(hit.dataset.w);
+        hit.addEventListener('mousemove', (e) => {
+          const box = svg.getBoundingClientRect();
+          const vx = ((e.clientX - box.left) / box.width) * W;
+          const i = Math.max(0, Math.min(n - 1, Math.round(((vx - L) / pw) * (n - 1))));
+          const xx = L + (n <= 1 ? pw / 2 : (i * pw) / (n - 1));
+          cross.setAttribute('x1', xx); cross.setAttribute('x2', xx); cross.setAttribute('visibility', 'visible');
+          const v = series[key][i];
+          const shipped = SEO_CHANGES.filter(c => c.date === dates[i]);
+          if (!tip) { tip = document.createElement('div'); tip.className = 'seo-tip'; wrap.appendChild(tip); }
+          tip.innerHTML = `<strong>${esc(seoFmtDay(dates[i]))}</strong>: ${v == null ? 'no data' : (key === 'pos' ? v.toFixed(1) : fmtNum(v))} ${labels[key]}`
+            + shipped.map(c => `<br><span class="muted">#${c.n} ${esc(c.label)}</span>`).join('');
+          const px = (xx / W) * box.width;
+          tip.style.left = `${Math.min(Math.max(0, px + 12), box.width - tip.offsetWidth)}px`;
+          tip.style.top = '18px';
+        });
+        hit.addEventListener('mouseleave', () => {
+          cross.setAttribute('visibility', 'hidden');
+          if (tip) { tip.remove(); tip = null; }
+        });
+      });
+    }
+
+    if (seoContainer) {
+      seoContainer.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-change]');
+        if (!el) return;
+        const n = Number(el.dataset.change);
+        seoSelected = seoSelected === n ? null : n;
+        renderSeo();
+        const ba = document.getElementById('seo-ba');
+        if (ba && seoSelected && el.closest('svg')) ba.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }
+    if (seoDaysSel) seoDaysSel.addEventListener('change', () => loadSeo(true));
 
     function formTypeLabel(value) {
       const type = String(value || 'contact');

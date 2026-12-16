@@ -71,7 +71,7 @@ const worker = {
     }
 
     if (request.method === 'GET' && path === '/admin/summary') {
-      return handleAdminSummary(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, adminRangeCacheSeconds(request), handleAdminSummary);
     }
 
     if (request.method === 'GET' && path === '/admin/lead-monitor') {
@@ -79,7 +79,11 @@ const worker = {
     }
 
     if (request.method === 'GET' && path === '/admin/pages') {
-      return handleAdminPages(request, env);
+      return cachedAdminResponse(request, env, ctx, isAdminAuthorized, adminRangeCacheSeconds(request), handleAdminPages);
+    }
+
+    if (request.method === 'GET' && path === '/admin/api/seo-trend') {
+      return cachedAdminResponse(request, env, ctx, isWeeklyReportAuthorized, SEO_TREND_CACHE_SECONDS, handleAdminSeoTrend);
     }
 
     if (request.method === 'GET' && path === '/admin/api/weekly-report') {
@@ -2153,7 +2157,7 @@ function parseBigQueryRows(body) {
   ));
 }
 
-async function runBigQueryQuery(env, query, label, maxResults = 1000) {
+async function runBigQueryQuery(env, query, label, maxResults = 1000, queryParameters = null) {
   if (!env.GA4_SA_JSON) throw new Error('GA4_SA_JSON is not configured for BigQuery reads');
   const projectId = cleanText(env.BIGQUERY_PROJECT_ID || BIGQUERY_PROJECT_ID, 120) || BIGQUERY_PROJECT_ID;
   const accessToken = await getServiceAccountAccessToken(
@@ -2169,6 +2173,7 @@ async function runBigQueryQuery(env, query, label, maxResults = 1000) {
       useLegacySql: false,
       maxResults,
       timeoutMs: SOURCE_TIMEOUT_MS,
+      ...(queryParameters ? { parameterMode: 'NAMED', queryParameters } : {}),
     }),
     label,
   });
@@ -2395,7 +2400,9 @@ async function handleAdminGscWeekly(request, env) {
         SUM(clicks) AS clicks,
         SUM(impressions) AS impressions,
         ROUND(SAFE_DIVIDE(SUM(clicks), SUM(impressions)) * 100, 2) AS ctr_pct,
-        ROUND(SAFE_DIVIDE(SUM(sum_position), SUM(impressions)) + 1, 1) AS avg_position
+        ROUND(SAFE_DIVIDE(SUM(sum_position), SUM(impressions)) + 1, 1) AS avg_position,
+        SUM(IF(query IS NULL, clicks, 0)) AS anonymized_clicks,
+        SUM(IF(query IS NULL, impressions, 0)) AS anonymized_impressions
       FROM \`${BIGQUERY_PROJECT_ID}.searchconsole_dolphincentrifuge.searchdata_url_impression\`
       WHERE data_date BETWEEN DATE_SUB(CURRENT_DATE(), INTERVAL ${intervalDays} DAY) AND CURRENT_DATE()
         AND search_type = 'WEB'
@@ -2411,6 +2418,7 @@ async function handleAdminGscWeekly(request, env) {
       FROM \`${BIGQUERY_PROJECT_ID}.searchconsole_dolphincentrifuge.searchdata_url_impression\`
       WHERE data_date BETWEEN DATE_SUB(CURRENT_DATE(), INTERVAL ${intervalDays} DAY) AND CURRENT_DATE()
         AND search_type = 'WEB'
+        AND query IS NOT NULL
       GROUP BY query, url
       ORDER BY clicks DESC, impressions DESC
       LIMIT 150
@@ -2432,12 +2440,216 @@ async function handleAdminGscWeekly(request, env) {
         impressions: summary.impressions || 0,
         ctr_pct: summary.ctr_pct || 0,
         avg_position: summary.avg_position || 0,
+        // Google hides rare queries; their clicks still count in the totals above but have no keyword row below.
+        anonymized_clicks: summary.anonymized_clicks || 0,
+        anonymized_impressions: summary.anonymized_impressions || 0,
       },
       rows: rowsResult.rows,
     }), { status: 200, headers: CORS_HEADERS });
   } catch (err) {
     console.error('GSC weekly report error:', err.message);
     return new Response(JSON.stringify({ success: false, error: 'GSC weekly report error', detail: err.message }), {
+      status: 500, headers: CORS_HEADERS,
+    });
+  }
+}
+
+// ── Dashboard read cache ────────────────────────────────────
+// The summary tiles and the Pages report each scan the whole date range of visitor_events, and D1 bills every row
+// read against the forms Worker's daily share (read-meter.js). Before this cache a handful of dashboard loads in one
+// day used the whole 250,000-row dashboard share and locked the dashboard until 00:00 UTC (2026-12-16). Answers are
+// now kept in the Cloudflare edge cache: 10 minutes when the range includes today, 6 hours for a range that has ended.
+// The key is a synthetic .invalid URL (same pattern as sourceCacheRequest), so nothing outside this Worker can read it,
+// and auth is always checked before the cache is touched. ?fresh=1 skips the cached copy.
+const ADMIN_CACHE_LIVE_SECONDS = 10 * 60;
+const ADMIN_CACHE_CLOSED_SECONDS = 6 * 60 * 60;
+const SEO_TREND_CACHE_SECONDS = 60 * 60;
+
+export function adminRangeCacheSeconds(request, today = new Date().toISOString().slice(0, 10)) {
+  const end = new URL(request.url).searchParams.get('end');
+  return end && ISO_DATE_RE.test(end) && end < today ? ADMIN_CACHE_CLOSED_SECONDS : ADMIN_CACHE_LIVE_SECONDS;
+}
+
+export function adminCacheKey(request) {
+  const url = new URL(request.url);
+  url.searchParams.delete('fresh');
+  url.searchParams.sort();
+  const query = url.searchParams.toString();
+  return new Request(`https://dolphin-admin-cache.invalid${url.pathname}${query ? `?${query}` : ''}`);
+}
+
+export async function cachedAdminResponse(request, env, ctx, authorize, ttlSeconds, handler) {
+  if (!(await authorize(request, env))) return reportUnauthorizedResponse();
+  const cache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
+  const fresh = new URL(request.url).searchParams.get('fresh') === '1';
+  const key = adminCacheKey(request);
+  const finish = (response, state) => {
+    const out = new Response(response.body, response);
+    out.headers.set('Cache-Control', 'private, no-store');
+    out.headers.set('X-Admin-Cache', state);
+    return out;
+  };
+  if (cache && !fresh) {
+    const hit = await cache.match(key).catch(() => null);
+    if (hit) return finish(hit, 'hit');
+  }
+  const response = await handler(request, env, ctx);
+  if (cache && response.status === 200) {
+    const stored = new Response(await response.clone().arrayBuffer(), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttlSeconds}` },
+    });
+    const put = cache.put(key, stored).catch((err) => console.error('Admin cache put failed:', err && err.message));
+    if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
+  }
+  return finish(response, cache ? 'miss' : 'off');
+}
+
+// ── Search & AI view: Google Search Console trend from the BigQuery bulk export ──
+// BigQuery only, no D1 reads. Gives the dashboard what the weekly ranking check could not: one consistent,
+// non-personalized position per keyword per day (Google's own numbers), daily site totals to line up against
+// ship dates, and per-page daily numbers for before/after views.
+// Keywords: the tracked list (DEFAULT_TRACKED_KEYWORDS, or ?kw=a,b,c) plus the top 40 named queries by impressions
+// in the last 28 days of the window. Read-only; the read-only report token works too (weekly automation).
+export const DEFAULT_TRACKED_KEYWORDS = [
+  'industrial centrifuge',
+  'disc stack centrifuge',
+  'decanter centrifuge',
+  'alfa laval centrifuge',
+  'alfa laval centrifuge repair',
+  'used alfa laval centrifuge',
+  'used alfa laval centrifuge for sale',
+  'alfa laval centrifuge parts',
+  'mopx 207',
+  'oil centrifuge',
+  'waste oil centrifuge',
+  'used centrifuge for sale',
+];
+
+export function readTrackedKeywords(request) {
+  const raw = new URL(request.url).searchParams.getAll('kw').join(',');
+  const picked = raw
+    .split(',')
+    .map((k) => k.toLowerCase().replace(/[^a-z0-9 .'&/-]/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((k) => k.length >= 2 && k.length <= 80);
+  const unique = [...new Set(picked)].slice(0, 25);
+  return unique.length ? unique : DEFAULT_TRACKED_KEYWORDS.slice();
+}
+
+export function readSeoTrendWindow(request, today = new Date().toISOString().slice(0, 10)) {
+  const url = new URL(request.url);
+  const days = Math.min(180, Math.max(14, Math.round(Number(url.searchParams.get('days') || 120)) || 120));
+  const endRaw = String(url.searchParams.get('end') || '').trim();
+  let end = today;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(endRaw)) {
+    const parsed = new Date(`${endRaw}T00:00:00Z`);
+    if (!Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === endRaw && endRaw <= today) end = endRaw;
+  }
+  const startDate = new Date(`${end}T00:00:00Z`);
+  startDate.setUTCDate(startDate.getUTCDate() - (days - 1));
+  return { days, start: startDate.toISOString().slice(0, 10), end };
+}
+
+async function handleAdminSeoTrend(request, env) {
+  if (!(await isWeeklyReportAuthorized(request, env))) return reportUnauthorizedResponse();
+  const { days, start, end } = readSeoTrendWindow(request);
+  const tracked = readTrackedKeywords(request);
+  const generatedAt = new Date().toISOString();
+  const dataset = `\`${BIGQUERY_PROJECT_ID}.searchconsole_dolphincentrifuge`;
+  const siteTable = `${dataset}.searchdata_site_impression\``;
+  const urlTable = `${dataset}.searchdata_url_impression\``;
+  // start/end are validated YYYY-MM-DD strings (readSeoTrendWindow); keywords go in as a query parameter.
+  const range = `data_date BETWEEN DATE '${start}' AND DATE '${end}' AND search_type = 'WEB'`;
+  const recent = `data_date BETWEEN DATE_SUB(DATE '${end}', INTERVAL 27 DAY) AND DATE '${end}' AND search_type = 'WEB'`;
+  const params = [{
+    name: 'tracked',
+    parameterType: { type: 'ARRAY', arrayType: { type: 'STRING' } },
+    parameterValue: { arrayValues: tracked.map((value) => ({ value })) },
+  }];
+  const pickedCte = `
+    picked AS (
+      SELECT query FROM (
+        SELECT query FROM ${siteTable}
+        WHERE ${recent} AND query IS NOT NULL
+        GROUP BY query ORDER BY SUM(impressions) DESC LIMIT 40
+      )
+      UNION DISTINCT
+      SELECT q AS query FROM UNNEST(@tracked) AS q
+    )`;
+
+  const dailySql = `
+    SELECT
+      CAST(data_date AS STRING) AS d,
+      SUM(clicks) AS clicks,
+      SUM(impressions) AS impressions,
+      ROUND(SAFE_DIVIDE(SUM(sum_top_position), SUM(impressions)) + 1, 2) AS position
+    FROM ${siteTable}
+    WHERE ${range}
+    GROUP BY d ORDER BY d`;
+  const keywordSql = `
+    WITH ${pickedCte}
+    SELECT
+      CAST(data_date AS STRING) AS d,
+      query,
+      SUM(clicks) AS clicks,
+      SUM(impressions) AS impressions,
+      ROUND(SAFE_DIVIDE(SUM(sum_top_position), SUM(impressions)) + 1, 2) AS position
+    FROM ${siteTable}
+    WHERE ${range} AND query IN (SELECT query FROM picked)
+    GROUP BY d, query ORDER BY d, query`;
+  const keywordUrlSql = `
+    WITH ${pickedCte}
+    SELECT query, ARRAY_AGG(url ORDER BY imp DESC LIMIT 1)[OFFSET(0)] AS url
+    FROM (
+      SELECT query, url, SUM(impressions) AS imp FROM ${urlTable}
+      WHERE ${recent} AND query IN (SELECT query FROM picked)
+      GROUP BY query, url
+    )
+    GROUP BY query`;
+  const pageSql = `
+    WITH top_pages AS (
+      SELECT url FROM ${urlTable}
+      WHERE ${range}
+      GROUP BY url ORDER BY SUM(impressions) DESC LIMIT 60
+    )
+    SELECT
+      CAST(data_date AS STRING) AS d,
+      url,
+      SUM(clicks) AS clicks,
+      SUM(impressions) AS impressions,
+      ROUND(SAFE_DIVIDE(SUM(sum_position), SUM(impressions)) + 1, 2) AS position
+    FROM ${urlTable}
+    WHERE ${range} AND url IN (SELECT url FROM top_pages)
+    GROUP BY d, url ORDER BY d, url`;
+  const metaSql = `
+    SELECT FORMAT_TIMESTAMP('%FT%TZ', MAX(publish_time)) AS pulled_at
+    FROM ${dataset}.ExportLog\``;
+
+  try {
+    const [daily, keywords, keywordUrls, pages, meta] = await Promise.all([
+      runBigQueryQuery(env, dailySql, 'SEO trend daily', 400),
+      runBigQueryQuery(env, keywordSql, 'SEO trend keywords', 20000, params),
+      runBigQueryQuery(env, keywordUrlSql, 'SEO trend keyword pages', 200, params),
+      runBigQueryQuery(env, pageSql, 'SEO trend pages', 20000),
+      runBigQueryQuery(env, metaSql, 'SEO trend export log', 1),
+    ]);
+    const dailyRows = daily.rows || [];
+    return new Response(JSON.stringify({
+      success: true,
+      source: 'gsc_native_bulk_export',
+      generated_at: generatedAt,
+      pulled_at: meta.rows?.[0]?.pulled_at || '',
+      max_data_date: dailyRows.length ? dailyRows[dailyRows.length - 1].d : '',
+      window: { start, end, days },
+      tracked,
+      daily: dailyRows,
+      keywords: keywords.rows || [],
+      keyword_urls: Object.fromEntries((keywordUrls.rows || []).map((r) => [r.query, r.url])),
+      pages: pages.rows || [],
+    }), { status: 200, headers: CORS_HEADERS });
+  } catch (err) {
+    console.error('SEO trend error:', err.message);
+    return new Response(JSON.stringify({ success: false, error: 'SEO trend error', detail: err.message }), {
       status: 500, headers: CORS_HEADERS,
     });
   }

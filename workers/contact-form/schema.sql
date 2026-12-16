@@ -227,3 +227,7 @@ CREATE TABLE IF NOT EXISTS usage_meter (
   requests      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, kind)
 ) WITHOUT ROWID;
+
+-- schema-dashboard-reads-v1.sql (2026-12-16): covering index for the dashboard summary and Pages report.
+CREATE INDEX IF NOT EXISTS idx_visitor_events_type_created_cover
+  ON visitor_events(event_type, created_at, session_id, visitor_id, page_path);
