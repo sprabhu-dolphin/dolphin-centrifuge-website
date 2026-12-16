@@ -135,3 +135,16 @@ test('ship log entries are well formed', () => {
   }
   for (const w of WEEKLY_VISIBILITY) assert.match(w.week, /^\d{4}-\d{2}-\d{2}$/);
 });
+
+test('a partial answer is not cached', async (t) => {
+  installCache();
+  t.after(() => { delete globalThis.caches; });
+  const { cachedAdminResponse } = await import('./workers/contact-form/index.js');
+  const req = new Request('https://worker.example/admin/api/seo-trend');
+  let calls = 0;
+  const handler = async () => { calls++; return new Response('{}', { status: 200, headers: { 'X-Partial': '1' } }); };
+  await cachedAdminResponse(req, {}, { waitUntil() {} }, async () => true, 60, handler);
+  const again = await cachedAdminResponse(req, {}, { waitUntil() {} }, async () => true, 60, handler);
+  assert.equal(calls, 2);
+  assert.equal(again.headers.get('X-Admin-Cache'), 'miss');
+});

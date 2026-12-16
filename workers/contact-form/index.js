@@ -1782,7 +1782,8 @@ async function googleJsonFetch(url, options) {
   }
   if (!response.ok) {
     const requestId = response.headers.get('request-id') || response.headers.get('google-ads-request-id') || '';
-    throw new Error(`${label} ${response.status}${requestId ? ` request-id ${requestId}` : ''}`);
+    const reason = cleanText(parsed?.error?.message || '', 300);
+    throw new Error(`${label} ${response.status}${requestId ? ` request-id ${requestId}` : ''}${reason ? `: ${reason}` : ''}`);
   }
   return parsed;
 }
@@ -2494,7 +2495,8 @@ export async function cachedAdminResponse(request, env, ctx, authorize, ttlSecon
     if (hit) return finish(hit, 'hit');
   }
   const response = await handler(request, env, ctx);
-  if (cache && response.status === 200) {
+  // A partial answer (one source failed) is shown but never cached, so the next load tries again.
+  if (cache && response.status === 200 && response.headers.get('X-Partial') !== '1') {
     const stored = new Response(await response.clone().arrayBuffer(), {
       status: 200,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttlSeconds}` },
@@ -2530,7 +2532,7 @@ export function readTrackedKeywords(request) {
   const raw = new URL(request.url).searchParams.getAll('kw').join(',');
   const picked = raw
     .split(',')
-    .map((k) => k.toLowerCase().replace(/[^a-z0-9 .'&/-]/g, ' ').replace(/\s+/g, ' ').trim())
+    .map((k) => k.toLowerCase().replace(/[^a-z0-9 .&/-]/g, ' ').replace(/\s+/g, ' ').trim())
     .filter((k) => k.length >= 2 && k.length <= 80);
   const unique = [...new Set(picked)].slice(0, 25);
   return unique.length ? unique : DEFAULT_TRACKED_KEYWORDS.slice();
@@ -2558,14 +2560,11 @@ async function handleAdminSeoTrend(request, env) {
   const dataset = `\`${BIGQUERY_PROJECT_ID}.searchconsole_dolphincentrifuge`;
   const siteTable = `${dataset}.searchdata_site_impression\``;
   const urlTable = `${dataset}.searchdata_url_impression\``;
-  // start/end are validated YYYY-MM-DD strings (readSeoTrendWindow); keywords go in as a query parameter.
+  // start/end are validated YYYY-MM-DD strings (readSeoTrendWindow); keywords hold only [a-z0-9 .&/-] (readTrackedKeywords),
+  // so they can sit inside single-quoted literals. (Named query parameters were refused by BigQuery with a 400 on 2026-12-16.)
   const range = `data_date BETWEEN DATE '${start}' AND DATE '${end}' AND search_type = 'WEB'`;
   const recent = `data_date BETWEEN DATE_SUB(DATE '${end}', INTERVAL 27 DAY) AND DATE '${end}' AND search_type = 'WEB'`;
-  const params = [{
-    name: 'tracked',
-    parameterType: { type: 'ARRAY', arrayType: { type: 'STRING' } },
-    parameterValue: { arrayValues: tracked.map((value) => ({ value })) },
-  }];
+  const trackedList = tracked.map((k) => `'${k}'`).join(', ');
   const pickedCte = `
     picked AS (
       SELECT query FROM (
@@ -2574,7 +2573,7 @@ async function handleAdminSeoTrend(request, env) {
         GROUP BY query ORDER BY SUM(impressions) DESC LIMIT 40
       )
       UNION DISTINCT
-      SELECT q AS query FROM UNNEST(@tracked) AS q
+      SELECT kw AS query FROM UNNEST([${trackedList}]) AS kw
     )`;
 
   const dailySql = `
@@ -2626,13 +2625,18 @@ async function handleAdminSeoTrend(request, env) {
     FROM ${dataset}.ExportLog\``;
 
   try {
-    const [daily, keywords, keywordUrls, pages, meta] = await Promise.all([
+    // Each part stands alone: one failing query leaves the others on screen and is named in `errors`.
+    const settled = await Promise.allSettled([
       runBigQueryQuery(env, dailySql, 'SEO trend daily', 400),
-      runBigQueryQuery(env, keywordSql, 'SEO trend keywords', 20000, params),
-      runBigQueryQuery(env, keywordUrlSql, 'SEO trend keyword pages', 200, params),
+      runBigQueryQuery(env, keywordSql, 'SEO trend keywords', 20000),
+      runBigQueryQuery(env, keywordUrlSql, 'SEO trend keyword pages', 200),
       runBigQueryQuery(env, pageSql, 'SEO trend pages', 20000),
       runBigQueryQuery(env, metaSql, 'SEO trend export log', 1),
     ]);
+    const errors = settled.filter((r) => r.status === 'rejected').map((r) => cleanText(r.reason?.message || String(r.reason), 400));
+    if (settled[0].status === 'rejected') throw new Error(errors.join(' | '));
+    const [daily, keywords, keywordUrls, pages, meta] = settled.map((r) => (r.status === 'fulfilled' ? r.value : { rows: [] }));
+    for (const e of errors) console.error('SEO trend part failed:', e);
     const dailyRows = daily.rows || [];
     return new Response(JSON.stringify({
       success: true,
@@ -2646,7 +2650,8 @@ async function handleAdminSeoTrend(request, env) {
       keywords: keywords.rows || [],
       keyword_urls: Object.fromEntries((keywordUrls.rows || []).map((r) => [r.query, r.url])),
       pages: pages.rows || [],
-    }), { status: 200, headers: CORS_HEADERS });
+      errors,
+    }), { status: 200, headers: { ...CORS_HEADERS, ...(errors.length ? { 'X-Partial': '1' } : {}) } });
   } catch (err) {
     console.error('SEO trend error:', err.message);
     return new Response(JSON.stringify({ success: false, error: 'SEO trend error', detail: err.message }), {
