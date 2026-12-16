@@ -16,7 +16,7 @@ const OLD_EXIT = `WITH ranked AS (SELECT session_id, page_path, ROW_NUMBER() OVE
 function seeded(seed) { return () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648); }
 const asMap = (rows, keys) => new Map(rows.map(r => [r.page, keys.map(k => Number(r[k]))]));
 
-for (const seed of [1, 7, 42, 2026]) {
+for (const seed of [1, 7, 42, 2026, 5, 99, 314, 777]) {
   test(`pages summary matches the old SQL (seed ${seed})`, () => {
     const rnd = seeded(seed);
     const db = new DatabaseSync(':memory:');
@@ -25,7 +25,7 @@ for (const seed of [1, 7, 42, 2026]) {
     for (let i = 0; i < 3000; i++) {
       // Few distinct seconds so many events share created_at: the id tie-break must match too.
       const t = `2026-12-${String(1 + Math.floor(rnd() * 3)).padStart(2, '0')}T10:00:0${Math.floor(rnd() * 4)}Z`;
-      ins.run(t, `s${Math.floor(rnd() * 400)}`, rnd() < 0.9 ? 'pageview' : 'click', `/p${Math.floor(rnd() * 30)}/`);
+      ins.run(t, `s${Math.floor(rnd() * (seed % 2 ? 2500 : 400))}`, rnd() < 0.9 ? 'pageview' : 'click', `/p${Math.floor(rnd() * 30)}/${seed > 300 ? '?q=a|b' : ''}`);
     }
     const got = splitEntryExit(db.prepare(PAGES_ENTRY_EXIT_SQL("event_type = 'pageview'")).all());
     // Fewer than 50 pages, so every page is present and the comparison is complete.
