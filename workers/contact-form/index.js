@@ -1930,42 +1930,28 @@ function truthyParam(value) {
   return /^(1|true|yes|send)$/i.test(String(value || '').trim());
 }
 
-// Top pages (sessions touching the page), entry pages (first pageview per session, with bounces = single-pageview
-// sessions) and exit pages (last pageview per session), top 50 each. Order within a session: created_at, then id.
-export function summarizePageviews(rows) {
-  const byPage = new Map();
-  const sessions = new Map();
-  const earlier = (a, b) => (a.created_at < b.created_at || (a.created_at === b.created_at && Number(a.id) < Number(b.id)));
-  for (const row of rows) {
-    const page = row.page_path;
-    let p = byPage.get(page);
-    if (!p) { p = { pageviews: 0, sessions: new Set() }; byPage.set(page, p); }
-    p.pageviews += 1;
-    p.sessions.add(row.session_id);
-    const s = sessions.get(row.session_id);
-    if (!s) sessions.set(row.session_id, { first: row, last: row, count: 1 });
-    else {
-      s.count += 1;
-      if (earlier(row, s.first)) s.first = row;
-      if (earlier(s.last, row)) s.last = row;
-    }
-  }
-  const byDesc = (a, b) => (b.sessions - a.sessions) || ((b.pageviews || 0) - (a.pageviews || 0)) || (a.page < b.page ? -1 : a.page > b.page ? 1 : 0);
-  const top = [...byPage].map(([page, p]) => ({ page, pageviews: p.pageviews, sessions: p.sessions.size })).sort(byDesc).slice(0, 50);
-  const entryMap = new Map();
-  const exitMap = new Map();
-  for (const s of sessions.values()) {
-    const e = entryMap.get(s.first.page_path) || { page: s.first.page_path, sessions: 0, bounced: 0 };
-    e.sessions += 1;
-    if (s.count === 1) e.bounced += 1;
-    entryMap.set(e.page, e);
-    const x = exitMap.get(s.last.page_path) || { page: s.last.page_path, sessions: 0 };
-    x.sessions += 1;
-    exitMap.set(x.page, x);
-  }
-  const entry = [...entryMap.values()].sort(byDesc).slice(0, 50);
-  const exit = [...exitMap.values()].sort(byDesc).slice(0, 50);
-  return { top, entry, exit };
+// Entry and exit pages in one statement. Before 2026-12-16 these were two window-function scans (about 61k D1 rows
+// per load). Now one grouped pass finds each session's first and last pageview (by created_at, then id; char(1)
+// keeps a shorter timestamp sorting first), then looks up just those rows by id. Same numbers as the old queries.
+export const PAGES_ENTRY_EXIT_SQL = (where) => `WITH s AS MATERIALIZED (
+    SELECT COUNT(*) AS n,
+      MIN(created_at || char(1) || printf('%020d', id)) AS fk,
+      MAX(created_at || char(1) || printf('%020d', id)) AS lk
+    FROM visitor_events WHERE ${where}
+    GROUP BY session_id
+  )
+  SELECT 'entry' AS kind, ve.page_path AS page, COUNT(*) AS sessions, SUM(CASE WHEN s.n = 1 THEN 1 ELSE 0 END) AS bounced
+  FROM s JOIN visitor_events ve ON ve.id = CAST(substr(s.fk, -20) AS INTEGER) GROUP BY ve.page_path
+  UNION ALL
+  SELECT 'exit' AS kind, ve.page_path AS page, COUNT(*) AS sessions, 0 AS bounced
+  FROM s JOIN visitor_events ve ON ve.id = CAST(substr(s.lk, -20) AS INTEGER) GROUP BY ve.page_path`;
+
+// Top 50 of each list, most sessions first (a few hundred pages at most, so this is cheap).
+export function splitEntryExit(rows) {
+  const byDesc = (a, b) => (b.sessions - a.sessions) || (a.page < b.page ? -1 : a.page > b.page ? 1 : 0);
+  const entry = rows.filter(r => r.kind === 'entry').map(r => ({ page: r.page, sessions: Number(r.sessions), bounced: Number(r.bounced) })).sort(byDesc).slice(0, 50);
+  const exit = rows.filter(r => r.kind === 'exit').map(r => ({ page: r.page, sessions: Number(r.sessions) })).sort(byDesc).slice(0, 50);
+  return { entry, exit };
 }
 
 async function handleAdminPages(request, env) {
@@ -1980,15 +1966,20 @@ async function handleAdminPages(request, env) {
     const where = `event_type = 'pageview'${f.clause}`;
     const tolerate = (e) => { if (!isMissingColumnError(e) && !isMissingTableError(e)) throw e; };
 
-    // One pass over the range's pageviews (covered by idx_visitor_events_type_created_cover), then top, entry and
-    // exit pages are worked out here. Before 2026-12-16 this was three separate scans, two with window functions,
-    // about 76k database rows per load; one pass reads each pageview once. Same numbers as the old queries.
+    // Top pages: by sessions touching the page.
     try {
       const r = await env.DB.prepare(
-        `SELECT id, created_at, session_id, page_path
-         FROM visitor_events WHERE ${where}`
+        `SELECT page_path AS page, COUNT(*) AS pageviews, COUNT(DISTINCT session_id) AS sessions
+         FROM visitor_events WHERE ${where}
+         GROUP BY page_path ORDER BY sessions DESC, pageviews DESC LIMIT 50`
       ).bind(...f.binds).all();
-      Object.assign(out, summarizePageviews(r.results || []));
+      out.top = r.results || [];
+    } catch (e) { tolerate(e); }
+
+    // Entry pages (first pageview per session, bounces = single-pageview sessions) and exit pages (last pageview).
+    try {
+      const r = await env.DB.prepare(PAGES_ENTRY_EXIT_SQL(where)).bind(...f.binds).all();
+      Object.assign(out, splitEntryExit(r.results || []));
     } catch (e) { tolerate(e); }
 
     return new Response(JSON.stringify(out), { status: 200, headers: CORS_HEADERS });
