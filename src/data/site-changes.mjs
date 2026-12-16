@@ -1,0 +1,35 @@
+// Ship log for the admin dashboard's Search & AI view: every change that could move Google or AI visibility,
+// on the date it went live. The dashboard draws each one as a marker on the Search Console trend and offers
+// a before/after comparison around it, so a ranking move can be lined up with what caused it.
+//
+// ADD A LINE WHENEVER SOMETHING SHIPS (a merged PR, a Cloudflare rule, a Google Business Profile or listing edit).
+// date: the day it went live (YYYY-MM-DD, US Eastern). label: short and plain. kind: one of
+//   'content' (new or rewritten page text), 'seo' (titles, descriptions, schema, links, redirects),
+//   'tech' (speed, images, crawling, agent/AI discovery), 'offsite' (Google profile, listings, Bing),
+//   'tracking' (a change to how the numbers themselves are measured).
+// pages: site paths the change touched most directly (optional; [] means site-wide).
+// ref: PR number or commit, so the change can be found again.
+export const SITE_CHANGES = [
+  { date: '2026-12-04', kind: 'tracking', label: 'Forms and page-view beacons moved to the site\'s own domain (/_f)', pages: [], ref: '9d11d02' },
+  { date: '2026-12-11', kind: 'seo', label: 'Cloudflare 301s for old WordPress ?p= links', pages: [], ref: 'Cloudflare rule' },
+  { date: '2026-12-11', kind: 'seo', label: 'Industrial Centrifuges added to the Products menu (site-wide link)', pages: ['/industrial-centrifuge/'], ref: '21eab6d' },
+  { date: '2026-12-11', kind: 'seo', label: 'Schema names match titles on disc stack and waste oil pages', pages: ['/disc-stack-centrifuge/', '/waste-oil-centrifuge/'], ref: '15ee278' },
+  { date: '2026-12-11', kind: 'seo', label: 'Model names linked to machine pages on repair pages', pages: ['/alfa-laval-centrifugal-separator/', '/centrifugal-filter/', '/disc-centrifuge-parts-glossary/', '/disc-centrifuge-purifier-clarifier-difference/'], ref: '50afec5' },
+  { date: '2026-12-12', kind: 'tech', label: 'Lighter images (lossless) plus width/height on every image', pages: [], ref: 'PR 101' },
+  { date: '2026-12-12', kind: 'seo', label: 'Trimmed meta descriptions Google was cutting off (15 pages)', pages: [], ref: 'PR 102' },
+  { date: '2026-12-12', kind: 'seo', label: '301s for the last old WordPress pages that still 404', pages: [], ref: 'PR 104' },
+  { date: '2026-12-12', kind: 'tech', label: 'Agent discovery: Content Signals, API catalog, Link headers', pages: [], ref: 'PR 105' },
+  { date: '2026-12-12', kind: 'content', label: '3D model renders as mid-page banners, new WHPX 405 hero', pages: ['/alfa-laval-whpx-405/', '/alfa-laval-whpx-513/', '/alfa-laval-mopx-207-centrifuge/', '/alfa-laval-mab-103-centrifuge/', '/epc-industrial-centrifuge-systems/'], ref: 'PR 106' },
+  { date: '2026-12-12', kind: 'seo', label: 'Repair Service schema gets @id and url', pages: ['/industrial-disc-centrifuge-repair/'], ref: 'PR 107' },
+  { date: '2026-12-13', kind: 'content', label: 'Founding line: since 1982, Michigan corporation since 2002', pages: [], ref: 'PR 110' },
+  { date: '2026-12-13', kind: 'content', label: 'New post: buying a used Alfa Laval on eBay or at auction', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/'], ref: 'PR 111' },
+  { date: '2026-12-14', kind: 'seo', label: 'Internal links to and from the eBay/auction post (2 to 9)', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/', '/used-alfa-laval-centrifuges-for-sale/'], ref: 'PR 112' },
+];
+
+// Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
+// Bing AI Performance: bing.com/webmasters/aiperformance (3-month citation total and cited pages per day).
+// Google positions are NOT kept here: the dashboard reads them from Search Console, which is not personalized.
+export const WEEKLY_VISIBILITY = [
+  { week: '2026-12-11', bing_ai_citations_3m: 21100, bing_cited_pages_per_day: null, note: 'Baseline' },
+  { week: '2026-12-15', bing_ai_citations_3m: 20700, bing_cited_pages_per_day: 24, note: 'Flat vs baseline' },
+];
