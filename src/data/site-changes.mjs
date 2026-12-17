@@ -28,6 +28,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-17', kind: 'seo', label: 'Meta description "Yes." now includes the owner\'s second sentence', pages: ['/industrial-centrifuge-what-it-can-clean/'], ref: 'PR 113' },
   { date: '2026-12-17', kind: 'seo', label: 'Parts page: spare parts supply Service schema (page text word for word)', pages: ['/alfa-laval-centrifuge-parts/'], ref: 'PR 122' },
   { date: '2026-12-17', kind: 'seo', label: 'FAQ schema (page text word for word) on 6 knowledge pages', pages: ['/disc-centrifuge-friction-clutch/', '/waste-oil-emulsion-centrifuge/', '/disc-stack-centrifuge-operating-water/', '/centrifuge-rcf-rpm-difference-calculation/', '/disc-stack-centrifuge-sludge-ejection-cycle-time/', '/disc-stack-centrifuge-remove-metals-ash-used-oil/'], ref: 'PR 123' },
+  { date: '2026-12-17', kind: 'seo', label: 'Related links to Used vs Remanufactured (buyer checklist) from 5 main pages (8 to 13)', pages: ['/used-vs-remanufactured-alfa-laval-centrifuge/', '/industrial-centrifuge/', '/decanter-centrifuge/', '/waste-oil-centrifuge/', '/industrial-disc-centrifuge-repair/', '/alfa-laval-centrifuges/'], ref: 'PR 124' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
