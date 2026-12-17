@@ -26,6 +26,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-14', kind: 'seo', label: 'Internal links to and from the eBay/auction post (2 to 9)', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/', '/used-alfa-laval-centrifuges-for-sale/'], ref: 'PR 112' },
   { date: '2026-12-17', kind: 'seo', label: 'FAQ schema on the eBay/auction post (7 questions, owner answers word for word)', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/'], ref: 'PR 121' },
   { date: '2026-12-17', kind: 'seo', label: 'Meta description "Yes." now includes the owner\'s second sentence', pages: ['/industrial-centrifuge-what-it-can-clean/'], ref: 'PR 113' },
+  { date: '2026-12-17', kind: 'seo', label: 'Parts page: spare parts supply Service schema (page text word for word)', pages: ['/alfa-laval-centrifuge-parts/'], ref: 'PR 122' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
