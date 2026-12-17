@@ -24,6 +24,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-13', kind: 'content', label: 'Founding line: since 1982, Michigan corporation since 2002', pages: [], ref: 'PR 110' },
   { date: '2026-12-13', kind: 'content', label: 'New post: buying a used Alfa Laval on eBay or at auction', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/'], ref: 'PR 111' },
   { date: '2026-12-14', kind: 'seo', label: 'Internal links to and from the eBay/auction post (2 to 9)', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/', '/used-alfa-laval-centrifuges-for-sale/'], ref: 'PR 112' },
+  { date: '2026-12-17', kind: 'seo', label: 'FAQ schema on the eBay/auction post (7 questions, owner answers word for word)', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/'], ref: 'PR 121' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
@@ -32,4 +33,15 @@ export const SITE_CHANGES = [
 export const WEEKLY_VISIBILITY = [
   { week: '2026-12-11', bing_ai_citations_3m: 21100, bing_cited_pages_per_day: null, note: 'Baseline' },
   { week: '2026-12-15', bing_ai_citations_3m: 20700, bing_cited_pages_per_day: 24, note: 'Flat vs baseline' },
+];
+
+// Monthly AI answer-share check: the same 30 buyer questions (see /mnt/project-files/ai-answer-share/question-bank.md)
+// asked of each AI assistant once a month. named = Dolphin named in the answer text, cited = Dolphin shown as a source,
+// first = Dolphin named first. null = not measured that month. signed_in = run in Sanjay's signed-in browser, so the
+// answers may be personalized and the score is a ceiling, not a stranger's view.
+export const AI_ANSWER_SHARE = [
+  { month: '2026-12', assistant: 'ChatGPT', questions: 30, named: 20, cited: 24, first: 16, signed_in: true, note: 'Baseline. Personal context leaked into Temporary chat; about 12 real supplier picks first' },
+  { month: '2026-12', assistant: 'Google AI Mode', questions: 30, named: 27, cited: 29, first: 24, signed_in: true, note: 'Baseline. Signed in, Warren MI location' },
+  { month: '2026-12', assistant: 'Perplexity', questions: 30, named: null, cited: null, first: null, signed_in: false, note: 'Not measured: sign-in wall after 3 questions' },
+  { month: '2026-12', assistant: 'Copilot', questions: 30, named: null, cited: null, first: null, signed_in: false, note: 'Not measured: sign-in wall' },
 ];
