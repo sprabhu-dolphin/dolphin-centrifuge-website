@@ -27,6 +27,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-17', kind: 'seo', label: 'FAQ schema on the eBay/auction post (7 questions, owner answers word for word)', pages: ['/buying-used-alfa-laval-centrifuge-ebay-auction/'], ref: 'PR 121' },
   { date: '2026-12-17', kind: 'seo', label: 'Meta description "Yes." now includes the owner\'s second sentence', pages: ['/industrial-centrifuge-what-it-can-clean/'], ref: 'PR 113' },
   { date: '2026-12-17', kind: 'seo', label: 'Parts page: spare parts supply Service schema (page text word for word)', pages: ['/alfa-laval-centrifuge-parts/'], ref: 'PR 122' },
+  { date: '2026-12-17', kind: 'seo', label: 'FAQ schema (page text word for word) on 6 knowledge pages', pages: ['/disc-centrifuge-friction-clutch/', '/waste-oil-emulsion-centrifuge/', '/disc-stack-centrifuge-operating-water/', '/centrifuge-rcf-rpm-difference-calculation/', '/disc-stack-centrifuge-sludge-ejection-cycle-time/', '/disc-stack-centrifuge-remove-metals-ash-used-oil/'], ref: 'PR (faq-batch)' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
