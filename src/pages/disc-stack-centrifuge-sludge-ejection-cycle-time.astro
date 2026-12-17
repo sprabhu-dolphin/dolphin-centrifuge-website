@@ -3,7 +3,22 @@ import ApplicationLayout from '../layouts/ApplicationLayout.astro';
 import { gpmOn } from '../data/specLookup';
 
 
+// FAQPage built word for word from this page's own question sections (owner text), for AI answers.
+const faqPageJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  '@id': 'https://dolphincentrifuge.com/disc-stack-centrifuge-sludge-ejection-cycle-time/#faq',
+  url: 'https://dolphincentrifuge.com/disc-stack-centrifuge-sludge-ejection-cycle-time/',
+  inLanguage: 'en-US',
+  mainEntity: [
+    { '@type': 'Question', name: "Why Does the Sludge Need to be Ejected from the Bowl?", acceptedAnswer: { '@type': 'Answer', text: "As explained in our disc stack centrifuge description, a disc centrifuge separates the fluids from the solids. While the bowl discharges the fluids continuously, the solids accumulate in the bowl. The centrifuge bowl has a set sludge-holding space around the internal periphery. This space gradually fills up with the separated solids. As the sludge builds up, the sludge accumulation's inner wall grows radially inwards towards the disc stack. The interstitial space between the stack discs is an essential passageway for the process fluid. The sludge cannot be allowed to reach the disc-stack and block this fluid flow path. This need to keep the disc stack flow path open necessitates the built-up sludge's evacuation periodically through the sludge ejection process." } },
+    { '@type': 'Question', name: "How is the Sludge Ejected from the Centrifuge Bowl?", acceptedAnswer: { '@type': 'Answer', text: "Self-cleaning disc centrifuges eject the solids through a hydraulic mechanism that has to be triggered by a timer or a PLC. The hydraulic mechanism uses water which is known as operating water. It is important to note that the operating water does not contact the process fluid. This water is in a separate chamber below the process fluid chamber within the bowl. As shown in the diagram below, a high-pressure operating water pulse pushes the operating slide downwards. The operating slide has three valve plugs on its upper surface. When the operating slide moves down, the valve plugs move away (down) from the closing water chamber's drain ports below the sliding piston. The opening of the drain ports allows the closing water to escape through the drain water passage. The sliding piston no longer has the upward pressure from the centrifugal force of the closing water. As a result, the sliding piston moves down due to the process fluid's internal centrifugal pressure. The downward movement of the sliding piston opens up the sludge ports around the bowl wall. See the image above showing bowl sludge ports. The high centrifugal force within the rotating bowl ejects the accumulated sludge out through these ports. Other disc-centrifuge articles of interest... Disc Centrifuge Backpressure - Comprehensive Guide. 9 Steps to Selecting & Buying the Right Industrial Centrifuge. Centrifuge RCF and RPM | Difference & RCF Calculation. Disadvantages of a Disc-Stack Centrifuge | Illustrated Guide. Difference Between Decanter & Disc Centrifuge | Technical Comparison." } },
+    { '@type': 'Question', name: "What is the Sludge Ejection Cycle Time?", acceptedAnswer: { '@type': 'Answer', text: "The time interval between sludge ejection cycles is known as the Sludge Ejection Cycle Time. In other words, it is the period it takes for the sludge space within the bowl to get full." } }
+  ],
+};
+
 const jsonLd = [
+  faqPageJsonLd,
   {
     "@context": "https://schema.org",
     "@type": "Article",
