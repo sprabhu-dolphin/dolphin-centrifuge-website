@@ -1,7 +1,7 @@
 ---
 // Admin Dashboard - Dolphin Centrifuge Submissions
 // Ship log + weekly Bing AI numbers for the Search & AI view (src/data/site-changes.mjs: add a line whenever something ships).
-import { SITE_CHANGES, WEEKLY_VISIBILITY } from '../../data/site-changes.mjs';
+import { SITE_CHANGES, WEEKLY_VISIBILITY, AI_ANSWER_SHARE } from '../../data/site-changes.mjs';
 // NO-INDEX: This page is hidden from search engines
 // Password protected via sessionStorage + Worker Bearer token
 const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
@@ -12,6 +12,7 @@ const contactWorkerBaseUrl = (import.meta.env.PUBLIC_CONTACT_WORKER_URL || (
 const isDevDashboard = import.meta.env.DEV;
 const siteChanges = SITE_CHANGES;
 const weeklyVisibility = WEEKLY_VISIBILITY;
+const aiAnswerShare = AI_ANSWER_SHARE;
 ---
 <!DOCTYPE html>
 <html lang="en">
@@ -1467,7 +1468,7 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
     </div>
   </div>
 
-  <script define:vars={{ contactWorkerBaseUrl, isDevDashboard, siteChanges, weeklyVisibility }}>
+  <script define:vars={{ contactWorkerBaseUrl, isDevDashboard, siteChanges, weeklyVisibility, aiAnswerShare }}>
     // ── Config ────────────────────────────────────────────────
     const WORKER_URL = contactWorkerBaseUrl;
     const SESSION_KEY = 'dc_admin_token';
@@ -3536,6 +3537,9 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
 
       const bing = (Array.isArray(weeklyVisibility) ? weeklyVisibility : []).slice().reverse().map(b => `<tr><td>${esc(b.week)}</td><td class="num">${b.bing_ai_citations_3m == null ? '-' : fmtNum(b.bing_ai_citations_3m)}</td><td class="num">${b.bing_cited_pages_per_day == null ? '-' : fmtNum(b.bing_cited_pages_per_day)}</td><td>${esc(b.note || '')}</td></tr>`).join('');
 
+      const aiPct = (v, q) => v == null ? '-' : `${v}/${q} <span class="seo-flat">(${Math.round(100 * v / q)}%)</span>`;
+      const aiShare = (Array.isArray(aiAnswerShare) ? aiAnswerShare : []).slice().reverse().map(a => `<tr><td>${esc(a.month)}</td><td>${esc(a.assistant)}${a.signed_in ? ' <span class="seo-flat">(signed in)</span>' : ''}</td><td class="num">${aiPct(a.named, a.questions)}</td><td class="num">${aiPct(a.cited, a.questions)}</td><td class="num">${aiPct(a.first, a.questions)}</td><td>${esc(a.note || '')}</td></tr>`).join('');
+
       const pulled = seoData.pulled_at ? new Date(seoData.pulled_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '';
       seoContainer.innerHTML = `
         ${Array.isArray(seoData.errors) && seoData.errors.length ? `<div class="sc-alert">Part of the Search Console data did not load: ${seoData.errors.map(esc).join(' | ')}</div>` : ''}
@@ -3573,6 +3577,11 @@ const weeklyVisibility = WEEKLY_VISIBILITY;
           <h2>Bing AI citations</h2>
           <p class="seo-sub">How often Copilot and Bing AI answers cite the site. Bing has no API for this yet, so the weekly ranking check copies it from Bing Webmaster Tools each week. "-" means that number wasn't recorded that week.</p>
           <table class="seo-table"><thead><tr><th>Week of</th><th class="num">Citations (3 months)</th><th class="num">Cited pages / day</th><th>Note</th></tr></thead><tbody>${bing || '<tr><td colspan="4" class="seo-flat">No entries yet.</td></tr>'}</tbody></table>
+        </div>
+        <div class="seo-card">
+          <h2>AI answer share</h2>
+          <p class="seo-sub">Once a month, the same 30 buyer questions (where to buy a used Alfa Laval, who rebuilds them, spare parts, which model for my oil, and so on) go to each AI assistant. Named = Dolphin appears in the answer. Cited = Dolphin is shown as a source. First = Dolphin is the first company named. "Signed in" runs can be personalized, so treat them as a ceiling.</p>
+          <div class="table-wrap" style="margin:0"><table class="seo-table"><thead><tr><th>Month</th><th>Assistant</th><th class="num">Named</th><th class="num">Cited</th><th class="num">First</th><th>Note</th></tr></thead><tbody>${aiShare || '<tr><td colspan="6" class="seo-flat">No entries yet.</td></tr>'}</tbody></table></div>
         </div>`;
       seoWireCharts(dates, { clicks, impr, pos });
     }
