@@ -21,8 +21,11 @@ export function sectionText(section, separator = '\n') {
 /** His first sentence of the page's first answer, unchanged (used as the meta description). */
 export function pageDescription(page) {
   const first = page.sections[0].blocks[0].text;
-  const match = first.match(/^(.+?[.!?])(?=\s+[A-Z]|$)/);
-  return match ? match[1] : first;
+  // Owner's first sentence; if it is very short (e.g. "Yes."), add his second sentence so the meta description says something.
+  const sentences = first.match(/[^.!?]+[.!?]+(?=\s+[A-Z]|$)/g) || [first];
+  let description = sentences[0].trim();
+  if (description.length < 60 && sentences[1]) description = `${description} ${sentences[1].trim()}`;
+  return description;
 }
 
 export const pageUrl = (page) => `${SITE}${page.path}`;
