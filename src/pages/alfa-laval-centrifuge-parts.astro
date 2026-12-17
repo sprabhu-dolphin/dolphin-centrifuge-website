@@ -91,7 +91,23 @@ const webPageJsonLd = {
   }
 };
 
-const jsonLd = [productJsonLd, webPageJsonLd];
+// Parts supply as a Service, so "who sells Alfa Laval spare parts besides Alfa Laval" answers can find it.
+// Description is the page's own text, word for word.
+const partsServiceJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "Service",
+  "@id": "https://dolphincentrifuge.com/alfa-laval-centrifuge-parts/#parts-service",
+  "name": "Alfa Laval centrifuge spare parts supply",
+  "serviceType": "Alfa Laval centrifuge spare parts, OEM and aftermarket",
+  "description": "Alfa Laval centrifuge parts are always in stock at Dolphin Centrifuge. We carry the complete range of Genuine OEM parts and Aftermarket (generic) parts for Alfa Laval centrifuges. We have an in-house inventory of over 2000+ Alfa Laval separator parts and bowl assemblies. Dolphin Centrifuge is an independent parts supplier for Alfa Laval centrifuges and is not an authorized Alfa Laval distributor.",
+  "url": "https://dolphincentrifuge.com/alfa-laval-centrifuge-parts/",
+  "provider": { "@type": "Organization", "@id": "https://dolphincentrifuge.com/#organization", "name": "Dolphin Centrifuge" },
+  "areaServed": { "@type": "Country", "name": "United States" },
+  "category": "Industrial centrifuge parts",
+  "brand": { "@type": "Brand", "name": "Alfa Laval" }
+};
+
+const jsonLd = [productJsonLd, webPageJsonLd, partsServiceJsonLd];
 
 const toc = [
   { id: 'aftermarket-parts',  label: 'Alfa Laval Aftermarket Parts' },
