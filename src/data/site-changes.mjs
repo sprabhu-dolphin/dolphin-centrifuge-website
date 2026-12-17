@@ -46,6 +46,6 @@ export const WEEKLY_VISIBILITY = [
 export const AI_ANSWER_SHARE = [
   { month: '2026-12', assistant: 'ChatGPT', questions: 30, named: 20, cited: 24, first: 16, signed_in: true, note: 'Baseline. Personal context leaked into Temporary chat; about 12 real supplier picks first' },
   { month: '2026-12', assistant: 'Google AI Mode', questions: 30, named: 27, cited: 29, first: 24, signed_in: true, note: 'Baseline. Signed in, Warren MI location' },
-  { month: '2026-12', assistant: 'Perplexity', questions: 30, named: null, cited: null, first: null, signed_in: false, note: 'Not measured: sign-in wall after 3 questions' },
+  { month: '2026-12', assistant: 'Perplexity', questions: 30, named: 27, cited: 17, first: 15, signed_in: true, note: 'Baseline 2026-12-17, incognito toggle on but still personalized. Absent on dewatering, coolant, wastewater' },
   { month: '2026-12', assistant: 'Copilot', questions: 30, named: null, cited: null, first: null, signed_in: false, note: 'Not measured: sign-in wall' },
 ];
