@@ -317,8 +317,10 @@ const relatedProducts = [
 
         const verification = form.querySelector('.dolphin-turnstile');
         const turnstileToken = form.querySelector('[name="cf-turnstile-response"]')?.value;
-        if (!turnstileToken) {
-          setMessage('Please complete the security verification above before sending your parts request.', true);
+        // A missing check never blocks the request (owner ruling 2026-12-16): the second press sends anyway, marked SUSPECT.
+        if (!turnstileToken && form.dataset.verifyAsked !== '1') {
+          form.dataset.verifyAsked = '1';
+          setMessage('Please complete the security verification above before sending your parts request. If it will not load, press the button again and your request will still reach us.', true);
           verification?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
@@ -368,7 +370,8 @@ const relatedProducts = [
                 lead_type: 'parts_quote_request',
                 parts_count: submittedPartsCount
               };
-              if (typeof window.dispatchEvent === 'function') {
+              // A SUSPECT request is saved and emailed but is not counted as a lead conversion (owner ruling 2026-12-16).
+            if (data.suspect) { /* no conversion */ } else if (typeof window.dispatchEvent === 'function') {
                 window.dispatchEvent(new CustomEvent('dolphin:generate-lead', { detail: partsLeadDetail }));
               } else if (typeof window.dolphinTrackLead === 'function') {
                 window.dolphinTrackLead(partsLeadDetail);
@@ -381,6 +384,7 @@ const relatedProducts = [
           setMessage('Your request could not be sent online just now. Please call (248) 522-2573 or email sales@dolphincentrifuge.com; your details are still in the form.', true);
           if (window.dolphinFormFallback) window.dolphinFormFallback.show(form, { phone: '(248) 522-2573', phoneHref: 'tel:+12485222573', email: 'sales@dolphincentrifuge.com', subject: 'Parts request from the website' });
         } finally {
+          delete form.dataset.verifyAsked;
           if (window.turnstile && verification?.dataset.widgetId) {
             window.turnstile.reset(verification.dataset.widgetId);
           }

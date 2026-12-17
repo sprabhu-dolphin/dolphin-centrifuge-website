@@ -148,3 +148,44 @@ test('a partial answer is not cached', async (t) => {
   assert.equal(calls, 2);
   assert.equal(again.headers.get('X-Admin-Cache'), 'miss');
 });
+
+test('never a blank dashboard: when live reads are refused, the last saved copy is served and marked', async (t) => {
+  installCache();
+  t.after(() => { delete globalThis.caches; });
+  const { cachedAdminResponse } = await import('./workers/contact-form/index.js');
+  const req = () => new Request('https://worker.example/admin/submissions?start=2026-12-01');
+  const ctx = { waitUntil() {} };
+  const ok = async () => new Response(JSON.stringify({ success: true, data: [{ id: 1 }] }), { status: 200 });
+  const first = await cachedAdminResponse(req(), {}, ctx, async () => true, 0, ok);
+  assert.equal(first.headers.get('X-Admin-Cache'), 'miss');
+  // ttl 0: no short-term cache, the next good read goes live again
+  let live = 0;
+  await cachedAdminResponse(req(), {}, ctx, async () => true, 0, async () => { live++; return ok(); });
+  assert.equal(live, 1);
+  // refused by the read meter (throws) -> saved copy
+  const refused = async () => { const e = new Error('FORMS_DAILY_READ_SHARE_USED'); e.name = 'ReadShareExhausted'; throw e; };
+  const saved = await cachedAdminResponse(req(), {}, ctx, async () => true, 0, refused);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get('X-Admin-Cache'), 'saved');
+  assert.match(saved.headers.get('X-Admin-Stale-At'), /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual((await saved.json()).data, [{ id: 1 }]);
+  // a handler that answers 500 -> saved copy too
+  const err500 = await cachedAdminResponse(req(), {}, ctx, async () => true, 0, async () => new Response('{}', { status: 500 }));
+  assert.equal(err500.headers.get('X-Admin-Cache'), 'saved');
+  // still no copy without a token
+  const anon = await cachedAdminResponse(req(), {}, ctx, async () => false, 0, refused);
+  assert.equal(anon.status, 401);
+  // no saved copy for another range -> the refusal goes through
+  await assert.rejects(cachedAdminResponse(new Request('https://worker.example/admin/submissions?start=2025-01-01'), {}, ctx, async () => true, 0, refused));
+});
+
+test('dashboard reads add nothing to the shared read meter', async () => {
+  const { guardedFetch } = await import('./workers/contact-form/index.js');
+  const db = database();
+  const counter = { queries: 0 };
+  const env = { DB: d1(db, counter), DC_ADMIN_TOKEN_HASH: adminHash };
+  const res = await guardedFetch(new Request('https://w/admin/submissions', { headers: { Authorization: 'Bearer ' + TOKEN } }), env, { waitUntil() {} });
+  assert.equal(res.status, 200);
+  const meter = db.prepare("SELECT * FROM usage_meter WHERE kind = 'reads'").all();
+  assert.equal(meter.length, 0, 'no usage_meter row touched by a dashboard read');
+});

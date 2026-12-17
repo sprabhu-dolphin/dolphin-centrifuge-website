@@ -5,8 +5,9 @@
 // The shared total lives in usage_meter (kind 'reads', column rows_written holds the rows read), flushed in one upsert per 200 rows or 30 s.
 
 export const DAILY_ROWS_READ_DEFAULT = 300000;
-// The dashboard (/admin*) is refused earlier, so heavy dashboard use leaves the last 50,000 rows of the share to the beacons.
-export const DASHBOARD_ROWS_READ_DEFAULT = 250000;
+// Owner order 2026-12-16: the dashboard (/admin*) is never refused and never counted here. Its reads cannot stop page-view
+// recording either, because they no longer add to this share. Only the visitor beacons are metered.
+export const DASHBOARD_ROWS_READ_DEFAULT = 250000; // no longer used: the dashboard is never metered or refused (2026-12-16)
 export const READ_KIND = 'reads';
 export const FLUSH_ROWS = 200;
 export const FLUSH_MS = 30000;
