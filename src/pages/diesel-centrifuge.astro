@@ -91,7 +91,20 @@ const webPageJsonLd = {
   "dateModified": "2026-05-13"
 };
 
-const jsonLd = [productJsonLd, articleJsonLd, webPageJsonLd];
+// FAQPage built word for word from this page's own question sections (owner text), for AI answers.
+const faqPageJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  '@id': 'https://dolphincentrifuge.com/diesel-centrifuge/#faq',
+  url: 'https://dolphincentrifuge.com/diesel-centrifuge/',
+  inLanguage: 'en-US',
+  mainEntity: [
+    { '@type': 'Question', name: "How does a diesel centrifuge work?", acceptedAnswer: { '@type': 'Answer', text: "Diesel centrifuge operation can be simply explained as follows. Under the extremely high centrifugal force inside the rotating bowl, the water & sludge are spun out towards the outer periphery of the centrifuge bowl. At the same time, the clean diesel moves inwards and is continuously discharged through a 'light phase outlet. The water is collected and discharged through a separate passage from the bowl periphery. The separated sludge is periodically ejected by the 'self-cleaning' mechanism built into the bowl. What is a Black Diesel Centrifuge?" } },
+    { '@type': 'Question', name: "Can a centrifuge separate diesel from engine oil?", acceptedAnswer: { '@type': 'Answer', text: "A centrifuge cannot separate diesel from engine oil. Disc centrifuges use centrifugal force to separate liquids from immiscible liquids. Engine oil and diesel are miscible liquids, i.e., they dissolve in each other. The centrifugal force in a centrifuge separates liquids with different specific gravities that do not dissolve in each other." } }
+  ],
+};
+
+const jsonLd = [faqPageJsonLd, productJsonLd, articleJsonLd, webPageJsonLd];
 
 const toc = [
   { id: 'overview', label: 'Diesel Fuel Centrifuge' },

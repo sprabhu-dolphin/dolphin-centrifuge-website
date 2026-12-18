@@ -78,7 +78,20 @@ const webPageJsonLd = {
   "author": sanjayPrabhuAuthorJsonLd
 };
 
-const jsonLd = [productJsonLd, webPageJsonLd];
+// FAQPage built word for word from this page's own question sections (owner text), for AI answers.
+const faqPageJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  '@id': 'https://dolphincentrifuge.com/wvo-centrifuge-separator/#faq',
+  url: 'https://dolphincentrifuge.com/wvo-centrifuge-separator/',
+  inLanguage: 'en-US',
+  mainEntity: [
+    { '@type': 'Question', name: "What is WVO?", acceptedAnswer: { '@type': 'Answer', text: "WVO is an abbreviation for Waste Vegetable Oil. Waste vegetable oil is a general term for all kinds of used cooking oils. Used Cooking Oil (UCO) and Yellow Grease are other terms for waste vegetable oil." } },
+    { '@type': 'Question', name: "How well does an industrial centrifuge purify the WVO?", acceptedAnswer: { '@type': 'Answer', text: "A disc-stack type industrial centrifuge can produce 99% or better clean oil from WVO. Processing temperature and centrifuge tuning are critical to high separation efficiency. The separated water phase contains trace amounts of oil. Further tuning of the centrifuge can reduce this oil in water to a minimum level for water disposal. WVO solids separated by an industrial centrifuge come out as thick sludge. It is pumpable sludge but not runny. Oil content in this sludge varies from 10% to 50%, depending on the centrifuge settings and processing temperature." } }
+  ],
+};
+
+const jsonLd = [faqPageJsonLd, productJsonLd, webPageJsonLd];
 
 const toc = [
   { id: 'synopsis', label: 'Synopsis' },
