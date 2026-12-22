@@ -39,6 +39,7 @@ export const SITE_CHANGES = [
 export const WEEKLY_VISIBILITY = [
   { week: '2026-12-11', bing_ai_citations_3m: 21100, bing_cited_pages_per_day: null, note: 'Baseline' },
   { week: '2026-12-15', bing_ai_citations_3m: 20700, bing_cited_pages_per_day: 24, note: 'Flat vs baseline' },
+  { week: '2026-12-22', bing_ai_citations_3m: 19700, bing_cited_pages_per_day: 23, note: 'Down 5% vs 12-15; mid-December dip, likely holiday traffic' },
 ];
 
 // Monthly AI answer-share check: the same 30 buyer questions (see /mnt/project-files/ai-answer-share/question-bank.md)
