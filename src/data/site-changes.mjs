@@ -31,6 +31,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-17', kind: 'seo', label: 'Related links to Used vs Remanufactured (buyer checklist) from 5 main pages (8 to 13)', pages: ['/used-vs-remanufactured-alfa-laval-centrifuge/', '/industrial-centrifuge/', '/decanter-centrifuge/', '/waste-oil-centrifuge/', '/industrial-disc-centrifuge-repair/', '/alfa-laval-centrifuges/'], ref: 'PR 124' },
   { date: '2026-12-17', kind: 'seo', label: 'FAQ schema (page text word for word) on 5 more knowledge pages', pages: ['/wvo-centrifuge-separator/', '/disc-stack-centrifuge-liquid-seal-break/', '/disc-centrifuge-cannot-reach-operating-speed/', '/can-a-centrifuge-separate-salt-from-water/', '/diesel-centrifuge/'], ref: 'PR 126' },
   { date: '2026-12-18', kind: 'content', label: 'Agent-written FAQ answers replaced with the owner\'s own sentences (162 answers, 50 pages)', pages: [], ref: 'PR 127' },
+  { date: '2026-12-24', kind: 'content', label: '58 agent-written FAQs deleted (no owner wording existed for them)', pages: [], ref: 'PR TBD' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
