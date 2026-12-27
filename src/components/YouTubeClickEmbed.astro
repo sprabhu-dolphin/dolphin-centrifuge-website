@@ -1,0 +1,64 @@
+---
+// Poster image only until the visitor clicks; the YouTube player loads on that click.
+// Without JavaScript the poster is a plain link to the video on YouTube.
+interface Props {
+  id: string;
+  title: string;
+  poster: string;
+  posterSmall: string;
+  posterAlt: string;
+  duration: string;
+  caption?: string;
+}
+const { id, title, poster, posterSmall, posterAlt, duration, caption } = Astro.props;
+---
+<figure class="not-prose my-6 w-full max-w-2xl mx-auto">
+  <div class="aspect-video w-full rounded-xl overflow-hidden shadow-sm border border-gray-100 bg-gray-100">
+    <a
+      href={`https://www.youtube.com/watch?v=${id}`}
+      target="_blank"
+      rel="noopener"
+      data-youtube-click={id}
+      data-title={title}
+      aria-label={`Play video: ${title}`}
+      class="group relative block w-full h-full focus-visible:outline-4 focus-visible:-outline-offset-4 focus-visible:outline-gold"
+    >
+      <img
+        src={poster}
+        srcset={`${posterSmall} 640w, ${poster} 1280w`}
+        sizes="(min-width: 720px) 672px, 100vw"
+        alt={posterAlt}
+        width="1280"
+        height="720"
+        loading="lazy"
+        decoding="async"
+        class="w-full h-full object-cover"
+      />
+      <span class="absolute inset-0 flex items-center justify-center" aria-hidden="true">
+        <span class="flex items-center justify-center w-16 h-16 md:w-20 md:h-20 rounded-full bg-navy/90 group-hover:bg-gold transition-colors shadow-lg">
+          <svg viewBox="0 0 24 24" class="w-8 h-8 md:w-10 md:h-10 ml-1 fill-white group-hover:fill-navy"><path d="M7 4.5v15l12-7.5z"></path></svg>
+        </span>
+      </span>
+      <span class="absolute right-2 top-2 rounded bg-navy/90 px-2 py-0.5 text-xs font-semibold text-white" aria-hidden="true">{duration}</span>
+    </a>
+  </div>
+  {caption && <figcaption class="mt-2 text-sm text-gray-600">{caption}</figcaption>}
+</figure>
+
+<script>
+  document.querySelectorAll<HTMLAnchorElement>('a[data-youtube-click]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      const frame = document.createElement('iframe');
+      frame.src = `https://www.youtube-nocookie.com/embed/${link.dataset.youtubeClick}?autoplay=1&rel=0`;
+      frame.title = link.dataset.title ?? '';
+      frame.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      frame.allowFullscreen = true;
+      frame.className = 'w-full h-full';
+      link.replaceWith(frame);
+      frame.focus();
+    });
+  });
+</script>
