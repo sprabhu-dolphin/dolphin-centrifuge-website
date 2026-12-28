@@ -1,5 +1,6 @@
 ---
 import ApplicationLayout from '../layouts/ApplicationLayout.astro';
+import FAQ from '../components/FAQ.astro';
 import { gpmOn } from '../data/specLookup';
 
 
@@ -67,6 +68,31 @@ const articleJsonLd = {
   "mainEntityOfPage": "https://dolphincentrifuge.com/disc-stack-centrifuge-rental/"
 };
 
+const faqItems = [
+  {
+    question: "Is there a minimum rental period for the centrifuge rental?",
+    answer: "A minimum rental period (typically 3-4 months) is required for centrifuge rentals."
+  },
+  {
+    question: "Are the rental centrifuges covered under warranty?",
+    answer: "Our standard warranty that applies to sold centrifuge systems also applies to rental centrifuge skids."
+  },
+  {
+    question: "Can you run a small sample through your lab-scale disc centrifuge before the rental?",
+    answer: "We can process a small sample (~ 1 Gallon) of your process fluid through our lab-scale disc stack centrifuge to demonstrate the applicability of the rental centrifuge. This testing is a paid service."
+  }
+];
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": faqItems.map(item => ({
+    "@type": "Question",
+    "name": item.question,
+    "acceptedAnswer": { "@type": "Answer", "text": item.answer }
+  }))
+};
+
 const toc = [
   { id: 'rental-notice', label: 'Rental Availability Notice' },
   { id: 'overview', label: 'Rental Fleet Overview' },
@@ -77,6 +103,7 @@ const toc = [
   { id: 'included', label: "What's Included" },
   { id: 'comparison', label: 'Rental vs. Purchase' },
   { id: 'terms', label: 'Rental Terms' },
+  { id: 'faq', label: 'FAQ' },
 
 ];
 
@@ -103,7 +130,7 @@ const relatedProducts = [
   heroImage="/images/disc-stack-centrifuge-rental/Alfa-Laval-Disc-Centrifuge-Rental.webp"
   heroImageAlt="Alfa Laval Disc Centrifuge Rental Skid"
   canonicalUrl="https://dolphincentrifuge.com/disc-stack-centrifuge-rental/"
-  jsonLd={[jsonLd, articleJsonLd]}
+  jsonLd={[jsonLd, articleJsonLd, faqJsonLd]}
   toc={toc}
   relatedApplications={relatedApplications}
   relatedProducts={relatedProducts}
@@ -313,6 +340,7 @@ const relatedProducts = [
   </ul>
   <p>Looking for a decanter centrifuge instead? See our <a href="/decanter-centrifuge-rental/">decanter centrifuge rental program</a> for Alfa Laval NX and G2-series units.</p>
 
-
+  <!-- FAQ -->
+  <FAQ items={faqItems} />
 
 </ApplicationLayout>

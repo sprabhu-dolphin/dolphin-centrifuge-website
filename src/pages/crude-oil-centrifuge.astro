@@ -1,5 +1,6 @@
 ---
 import ApplicationLayout from '../layouts/ApplicationLayout.astro';
+import FAQ from '../components/FAQ.astro';
 
 const productJsonLd = {
   "@context": "https://schema.org",
@@ -128,7 +129,44 @@ const howToJsonLd = {
   ]
 };
 
-const jsonLd = [articleJsonLd, productJsonLd, webPageJsonLd, howToJsonLd];
+const faqItems = [
+  {
+    question: "Are crude oil centrifuges flow-through type separators?",
+    answer: "Crude oil centrifuges are flow-through type separators that continuously separate crude oil from water and sludge."
+  },
+  {
+    question: "Can crude oil centrifuge be used for analyzing the water and sludge content in oil?",
+    answer: "The centrifuges that can show the percentage of water and sludge in crude oil are benchtop centrifuges that use test tubes. These centrifuges are also known as benchtop testers or grinders. The crude oil centrifuges we refer to here are large-capacity industrial machines that continuously separate crude oil from water and sludge."
+  },
+  {
+    question: "Can crude oil centrifuges separate crude oil emulsion?",
+    answer: "Crude oil centrifuge can separate emulsified oil under certain circumstances. Mechanical emulsions are separable by the high centrifugal force in disc stack crude oil centrifuges. However, chemically bonded emulsions require the use of chemicals in addition to centrifuges for effective separation."
+  },
+  {
+    question: "Can a centrifuge recover crude oil from frac water?",
+    answer: "The concentration of crude oil from frac water is a common application. These industrial centrifuges separate large volumes of saltwater from crude oil to recover saleable oil."
+  },
+  {
+    question: "Are crude oil centrifuges portable?",
+    answer: "Dolphin Centrifuge can build crude oil centrifuge systems inside shipping containers for mobile applications. Dolphin Centrifuge has designed and supplied a self-contained containerized crude oil recovery system built inside a 40-foot shipping container."
+  },
+  {
+    question: "What is the range of gravity (API) a centrifuge can process?",
+    answer: "Crude oil centrifuges can process oil with API gravity of less than 10 to crude oil over 40 API gravity. Thicker oils (less than 10 API) require higher processing temperatures for separation efficiency."
+  }
+];
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": faqItems.map(item => ({
+    "@type": "Question",
+    "name": item.question,
+    "acceptedAnswer": { "@type": "Answer", "text": item.answer }
+  }))
+};
+
+const jsonLd = [articleJsonLd, productJsonLd, webPageJsonLd, howToJsonLd, faqJsonLd];
 
 const toc = [
   { id: 'summary-takeaway', label: '30 Second Summary Takeaway' },
@@ -137,6 +175,7 @@ const toc = [
   { id: 'specifications', label: 'Specifications' },
   { id: 'advantages', label: 'Advantages' },
   { id: 'modules', label: 'Centrifuge Modules' },
+  { id: 'faq', label: 'FAQ' },
 ];
 
 const relatedApplications = [
@@ -550,5 +589,8 @@ const relatedProducts = [
       <p class="text-xs font-mono text-gold-darker font-semibold mt-auto pt-1 m-0">BS&amp;W and sludge separation</p>
     </a>
   </div>
+
+  <!-- FAQ -->
+  <FAQ items={faqItems} />
 
 </ApplicationLayout>
