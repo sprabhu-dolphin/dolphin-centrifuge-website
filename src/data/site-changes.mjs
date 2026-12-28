@@ -34,6 +34,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-24', kind: 'content', label: 'Try-before-buying answer (owner words) + FAQ schema; rental not billed as a trial', pages: ['/industrial-centrifuge-sample-testing/', '/disc-stack-centrifuge-rental/'], ref: 'PR pending' },
   { date: '2026-12-28', kind: 'content', label: '58 agent-written FAQs deleted (no owner wording existed for them)', pages: [], ref: 'PR 131' },
   { date: '2026-12-28', kind: 'content', label: 'Owner\'s original sentences restored where agents had reworded them (120 sentences)', pages: [], ref: 'PR 133' },
+  { date: '2026-12-28', kind: 'content', label: 'Owner\'s own old-site FAQs put back where missing or changed (29 FAQs)', pages: [], ref: 'PR 134' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
