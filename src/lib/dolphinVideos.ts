@@ -5,6 +5,10 @@ export interface DolphinVideo {
   title: string;
   uploadDate: string;
   fact: string;
+  /** ISO 8601 running time, e.g. PT4M23S. */
+  duration?: string;
+  /** Our own copy of the poster; the YouTube thumbnail is used when absent. */
+  poster?: string;
 }
 
 export const DOLPHIN_VIDEOS = {
@@ -26,6 +30,14 @@ export const DOLPHIN_VIDEOS = {
     uploadDate: '2026-03-03T07:32:06-05:00',
     fact: 'Tramp oil is separated from coolant by an Alfa Laval disc centrifuge in about 30 seconds.',
   },
+  trampOilTests: {
+    id: 'oIqqmzbbaJ4',
+    title: 'Tramp Oil & Coolant Separation Test | Alfa Laval Disc Stack Centrifuge | Dolphin Centrifuge',
+    uploadDate: '2026-12-27T11:41:46-08:00',
+    fact: 'Four lab-scale sample tests show tramp oil and water-based coolant leaving an Alfa Laval disc stack centrifuge as two separate streams, with before and after test tubes. A trace of oil was still visible on two of the three separated coolants.',
+    duration: 'PT4M23S',
+    poster: '/images/tramp-oil-centrifuge/tramp-oil-coolant-separation-test-video.webp',
+  },
   bod: {
     id: 'xDEPdhmq9zQ',
     title: 'Alfa Laval Disc Stack Centrifuge for Wastewater BOD Reduction – Real Sample Test',
@@ -40,8 +52,9 @@ export function videoJsonLd(v: DolphinVideo) {
     '@type': 'VideoObject',
     name: v.title,
     description: `${v.title}. ${v.fact}`,
-    thumbnailUrl: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+    thumbnailUrl: v.poster ? `https://dolphincentrifuge.com${v.poster}` : `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
     uploadDate: v.uploadDate,
+    ...(v.duration && { duration: v.duration }),
     embedUrl: `https://www.youtube-nocookie.com/embed/${v.id}`,
     contentUrl: `https://www.youtube.com/watch?v=${v.id}`,
     publisher: { '@id': ORGANIZATION_ID },
