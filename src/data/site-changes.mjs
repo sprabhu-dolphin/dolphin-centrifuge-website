@@ -35,6 +35,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-28', kind: 'content', label: '58 agent-written FAQs deleted (no owner wording existed for them)', pages: [], ref: 'PR 131' },
   { date: '2026-12-28', kind: 'content', label: 'Owner\'s original sentences restored where agents had reworded them (120 sentences)', pages: [], ref: 'PR 133' },
   { date: '2026-12-28', kind: 'content', label: 'Owner\'s own old-site FAQs put back where missing or changed (29 FAQs)', pages: [], ref: 'PR 134' },
+  { date: '2026-12-28', kind: 'content', label: 'Batch 1: agent page text swapped for owner sentences or cut (6 pages)', pages: ['/sample-testing-case-studies/', '/epc-industrial-centrifuge-systems/', '/disc-stack-centrifuge-lubrication/', '/machining-coolant-recovery-centrifuge/', '/industrial-washer-fluid-centrifuge/', '/used-vs-remanufactured-alfa-laval-centrifuge/'], ref: 'PR pending' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
