@@ -32,7 +32,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-17', kind: 'seo', label: 'FAQ schema (page text word for word) on 5 more knowledge pages', pages: ['/wvo-centrifuge-separator/', '/disc-stack-centrifuge-liquid-seal-break/', '/disc-centrifuge-cannot-reach-operating-speed/', '/can-a-centrifuge-separate-salt-from-water/', '/diesel-centrifuge/'], ref: 'PR 126' },
   { date: '2026-12-18', kind: 'content', label: 'Agent-written FAQ answers replaced with the owner\'s own sentences (162 answers, 50 pages)', pages: [], ref: 'PR 127' },
   { date: '2026-12-24', kind: 'content', label: 'Try-before-buying answer (owner words) + FAQ schema; rental not billed as a trial', pages: ['/industrial-centrifuge-sample-testing/', '/disc-stack-centrifuge-rental/'], ref: 'PR pending' },
-  { date: '2026-12-28', kind: 'content', label: 'Owner\'s original sentences restored where agents had reworded them (120 sentences)', pages: [], ref: 'PR pending' },
+  { date: '2026-12-28', kind: 'content', label: 'Owner\'s original sentences restored where agents had reworded them (120 sentences)', pages: [], ref: 'PR 133' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
