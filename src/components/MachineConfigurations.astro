@@ -13,7 +13,7 @@ function power(value) { return 'value' in value ? `${value.value} kW` : `${value
     <tbody>{configurations.map(config => <tr><td class="p-2">{config.pumpConfiguration}</td><td class="p-2">{power(config.motorPower)}</td></tr>)}</tbody>
   </table>
   {source.bowlSpeedByFrequency && <p>Bowl speed: {source.bowlSpeedByFrequency.map(row => `${row.value.toLocaleString('en-US')} RPM at ${row.frequencyHz} Hz`).join('; ')}.</p>}
-  <p>Separator weight without motor: {source.separatorWeight.value} kg. This is not the weight of a complete skid.</p>
-  <p>Match the machine type, product number and installed nameplate. A separate skid feed pump and heater have their own power requirements. Published nominal HP is not an exact conversion of the OEM kW rating.</p>
+  <p>Separator weight without motor: {source.separatorWeight.value} kg. The complete skid weighs more than this.</p>
+  <p>Please match the machine type and product number with the nameplate on your centrifuge. The feed pump and heater on the skid have separate power requirements. The nominal HP published is not an exact conversion of the OEM kW rating.</p>
   <p><a href={source.sourceUrl}>Alfa Laval manual</a>: {source.location}.</p>
 </aside>}
