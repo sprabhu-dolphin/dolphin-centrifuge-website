@@ -46,15 +46,16 @@ test('retries transient failure with an identical payload and contains permanent
 
 test('real parts handler sends after a saved external inquiry, suppresses internal traffic, and keeps a saved inquiry successful when email notification fails',async()=>{
   const originalFetch=globalThis.fetch; const originalError=console.error;
-  const calls=[]; let failDb=false; let failEmail=false; const tasks=[]; const inserts=[];
+  const calls=[]; let failDb=false; let failEmail=false; let dropEmail=false; const notes=[]; const tasks=[]; const inserts=[];
   console.error=()=>{};
   globalThis.fetch=async(url,options)=>{
     if(String(url).includes('challenges.cloudflare.com')) return Response.json({success:true,hostname:'dolphincentrifuge.com',action:'parts_rfq'});
+    if(dropEmail && String(url).includes('api.resend.com')) throw new TypeError('network down');
     calls.push({url:String(url),body:JSON.parse(options.body)});
     if(failEmail && String(url).includes('api.resend.com')) return new Response('{}',{status:503});
     return new Response('{}');
   };
-  const db={prepare:(sql)=>({bind(...values){if(sql.includes('INSERT INTO submissions')) inserts.push({sql,values});return this;},all:async()=>({results:[]}),first:async()=>null,run:async()=>{if(failDb)throw Error('db_failed');return {success:true,meta:{last_row_id:123}};}})};
+  const db={prepare:(sql)=>({bind(...values){if(sql.includes('INSERT INTO submissions')) inserts.push({sql,values});if(sql.includes('admin_notes')) notes.push(values);return this;},all:async()=>({results:sql.includes('usage_meter')?[{rows_written:1}]:[]}),first:async()=>null,run:async()=>{if(failDb)throw Error('db_failed');return {success:true,meta:{last_row_id:123}};}})};
   const payload={'cf-turnstile-response':'test-token',customer:{name:'Diagnostic Test',company:'TEST ONLY',email:'test@example.invalid',phone:'5550000000'},parts:[{part_number:'TEST',description:'TEST ONLY',quantity:1}],attribution:{...attribution, internal:false, openai_ads:{...attribution.openai_ads,internal:false}, first_touch:{source:'chatgpt',medium:'cpc',campaign:'original'}}};
   const submit=async(body)=>worker.fetch(new Request('https://worker.example/parts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),{...env,DB:db},{waitUntil:task=>tasks.push(task)});
   try{
@@ -76,6 +77,11 @@ test('real parts handler sends after a saved external inquiry, suppresses intern
     assert.equal(savedDespiteEmail.status,200);assert.equal(savedBody.success,true);assert.equal(savedBody.openai_event_id,'dolphin_lead_123');
     assert.equal(calls.filter(c=>c.url.startsWith('https://bzr.openai.com')).length,1);
     failEmail=false;
+    calls.length=0;tasks.length=0;dropEmail=true;
+    const savedDespiteOutage=await submit(payload);await Promise.all(tasks);
+    assert.equal(savedDespiteOutage.status,200);assert.equal((await savedDespiteOutage.json()).success,true);
+    assert.equal(notes.some(v=>String(v[0]).startsWith('EMAIL NOT SENT')),true);
+    dropEmail=false;
     calls.length=0;const invalid=await submit({...payload,customer:{}});assert.equal(invalid.status,400);assert.equal(calls.length,0);
     failDb=true;const unsaved=await submit(payload);assert.equal((await unsaved.json()).openai_event_id,null);assert.equal(calls.filter(c=>c.url.startsWith('https://bzr.openai.com')).length,0);
   }finally{globalThis.fetch=originalFetch;console.error=originalError;}
