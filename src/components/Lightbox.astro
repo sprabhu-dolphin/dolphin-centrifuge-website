@@ -47,6 +47,8 @@
   const caption   = document.getElementById('lightbox-caption');
   const closeBtn  = document.getElementById('lightbox-close');
 
+  let returnFocusTo: HTMLElement | null = null;
+
   // ── Selectors to SKIP (nav, icons, avatars, logos) ──────────
   const SKIP_SELECTORS = [
     'header img',
@@ -74,6 +76,8 @@
     caption.textContent = captionText;
     caption.hidden = !captionText;
     overlay.style.display = 'flex';
+    returnFocusTo = document.activeElement as HTMLElement | null;
+    closeBtn?.focus();
     document.body.style.overflow = 'hidden';
     // Animate in
     requestAnimationFrame(() => {
@@ -83,13 +87,15 @@
   }
 
   function closeLightbox() {
-    if (!overlay || !img) return;
+    if (!overlay || !img || overlay.style.display === 'none') return;
     img.style.opacity = '0';
     img.style.transform = 'scale(0.95)';
     setTimeout(() => {
       overlay.style.display = 'none';
       img.src = '';
       document.body.style.overflow = '';
+      returnFocusTo?.focus({ preventScroll: true });
+      returnFocusTo = null;
     }, 200);
   }
 
@@ -113,6 +119,17 @@
       el.style.cursor = 'zoom-in';
       el.classList.add('lightbox-img');
 
+      // Keyboard access, unless the image already sits inside a link or button.
+      if (!el.closest('a, button')) {
+        el.tabIndex = 0;
+        el.setAttribute('aria-haspopup', 'dialog');
+        el.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          el.click();
+        });
+      }
+
       el.addEventListener('click', () => {
         // Use data-src or current src (in case of lazy load)
         const src = el.dataset.src || el.src;
@@ -132,6 +149,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeLightbox();
+    // The close button is the only control in the popup, so Tab stays on it.
+    if (e.key === 'Tab' && overlay && overlay.style.display !== 'none') { e.preventDefault(); closeBtn?.focus(); }
   });
 
   // ── Run after DOM + images are ready ────────────────────────
