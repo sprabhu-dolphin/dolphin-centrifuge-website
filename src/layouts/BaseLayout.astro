@@ -1047,7 +1047,7 @@ const normalizedSchemas = addArticlePageFields(
     : [searchNormalizedSchemas]
   )
     // A JSON-LD block without @context is ignored by search engines, so give every top-level block one.
-    .map((schema: any) => (schema && typeof schema === 'object' && !schema['@context'] ? { '@context': 'https://schema.org', ...schema } : schema))
+    .map((schema: any) => (schema && typeof schema === 'object' && !Array.isArray(schema) && !schema['@context'] ? { '@context': 'https://schema.org', ...schema } : schema))
     .map((schema: any) => linkSiteEntities(schema)),
   canonical,
   lastModifiedDayForUrl(canonical),

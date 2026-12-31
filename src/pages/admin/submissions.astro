@@ -2169,7 +2169,8 @@ const aiAnswerShare = AI_ANSWER_SHARE;
       const hasPaid = visitorHasPaidOrigin(visitor);
 
       if (hasPaid) {
-        const isGoogle = Boolean(visitor.gclid || visitor.gbraid || visitor.wbraid) || src.includes('google') || !src;
+        const isGoogle = Boolean(visitor.gclid || visitor.gbraid || visitor.wbraid) || src.includes('google') || !src
+          || /gclid|googleads/.test([src, visitor.first_landing_page, visitor.last_page, visitor.referrer].filter(Boolean).join(' ').toLowerCase());
         return `<span class="va-pill va-pill-ads">Paid &middot; ${isGoogle ? 'Google' : esc(visitor.source)}</span>`;
       }
       const ai = aiReferralInfo(visitor);
