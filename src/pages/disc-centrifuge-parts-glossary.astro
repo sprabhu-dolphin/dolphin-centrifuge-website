@@ -766,7 +766,7 @@ jsonLd.push(faqSchema);
         <h3 class="text-lg font-semibold text-navy mb-3">Parts List</h3>
         <div class="overflow-x-auto">
           <table class="w-full text-sm border-collapse">
-            <thead>
+            <thead class="max-sm:hidden">
               <tr class="bg-navy text-white text-left">
                 <th class="px-3 py-2 font-semibold">Part Number <span class="text-gold">*</span></th>
                 <th class="px-3 py-2 font-semibold">Description <span class="text-gold">*</span></th>
@@ -815,7 +815,7 @@ jsonLd.push(faqSchema);
   </style>
 
   <!-- RFQ form script -->
-  <script is:inline src="/form-fallback.js" defer></script>
+  <script is:inline src="/form-fallback.js?v=20261231" defer></script>
   <script define:vars={{ contactWorkerPartsUrl }}>
     (function() {
       var WORKER_URL = contactWorkerPartsUrl;
@@ -828,12 +828,12 @@ jsonLd.push(faqSchema);
 
       function makeRow() {
         var tr = document.createElement('tr');
-        tr.className = 'border-b border-gray-200';
+        tr.className = 'border-b border-gray-200 max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-center max-sm:py-2';
         tr.innerHTML = ''
-          + '<td class="px-2 py-2"><input type="text" name="part_number" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold font-mono text-sm" autocomplete="off"></td>'
-          + '<td class="px-2 py-2"><input type="text" name="description" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
-          + '<td class="px-2 py-2"><input type="number" name="quantity" min="1" step="1" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
-          + '<td class="px-2 py-2 text-center"><button type="button" class="remove-row-btn text-red-600 hover:text-red-800 font-bold text-2xl leading-none w-8 h-8" aria-label="Remove or clear row" title="Remove or clear row">&minus;</button></td>';
+          + '<td class="px-2 py-2 max-sm:order-1"><input type="text" aria-label="Part number" placeholder="Part number" name="part_number" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold font-mono text-sm" autocomplete="off"></td>'
+          + '<td class="px-2 py-2 max-sm:order-3 max-sm:col-span-2"><input type="text" aria-label="Description" placeholder="Description" name="description" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
+          + '<td class="px-2 py-2 max-sm:order-4 max-sm:col-span-2"><input type="number" aria-label="Quantity" placeholder="Quantity" name="quantity" min="1" step="1" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
+          + '<td class="px-2 py-2 text-center max-sm:order-2"><button type="button" class="remove-row-btn text-red-600 hover:text-red-800 font-bold text-2xl leading-none w-8 h-8" aria-label="Remove or clear row" title="Remove or clear row">&minus;</button></td>';
         return tr;
       }
 
@@ -1025,81 +1025,81 @@ jsonLd.push(faqSchema);
       <table class="w-full text-sm border-collapse">
         <thead>
           <tr class="bg-navy text-white">
-            <th class="text-left px-4 py-3 font-semibold border border-black">Unique Term</th>
-            <th class="text-left px-4 py-3 font-semibold border border-black">Alternate Term(s)</th>
-            <th class="text-left px-4 py-3 font-semibold border border-black">Disc Centrifuge Relevance</th>
+            <th class="text-left px-4 py-3 font-semibold border border-gray-300">Unique Term</th>
+            <th class="text-left px-4 py-3 font-semibold border border-gray-300">Alternate Term(s)</th>
+            <th class="text-left px-4 py-3 font-semibold border border-gray-300">Disc Centrifuge Relevance</th>
           </tr>
         </thead>
         <tbody>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Back-Pressure</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">As discussed in the 'paring disc' section above, the liquid phases are pumped out under pressure from the centrifuge bowl through a paring disc pump. Throttling the liquid outlet exerts back pressure on the exiting fluid stream. Back-pressure on the liquid outlet ensures that the paring disc impeller is immersed in the clean separated fluid. Therefore, back-pressure is only applicable to pumped fluid outlets with paring discs. Also, applying back pressure on the liquid effluent causes pressure on the fluid column within the centrifuge bowl. This pressure, in turn, has a beneficial effect on the centrifuge operation. It helps stabilize the liquid columns within the bowl, which leads to a stable interface between the liquid phases. Thus, back pressure results in better separation of the liquid phases.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Back-Pressure</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">As discussed in the 'paring disc' section above, the liquid phases are pumped out under pressure from the centrifuge bowl through a paring disc pump. Throttling the liquid outlet exerts back pressure on the exiting fluid stream. Back-pressure on the liquid outlet ensures that the paring disc impeller is immersed in the clean separated fluid. Therefore, back-pressure is only applicable to pumped fluid outlets with paring discs. Also, applying back pressure on the liquid effluent causes pressure on the fluid column within the centrifuge bowl. This pressure, in turn, has a beneficial effect on the centrifuge operation. It helps stabilize the liquid columns within the bowl, which leads to a stable interface between the liquid phases. Thus, back pressure results in better separation of the liquid phases.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Bowl Closing</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">This term is specific to 'self-cleaning' centrifuges. In this case, the centrifuge bowl requires water to push the operating slide and, subsequently, the sliding piston to form the seal. This event of the piston moving within the bowl to form the seal is known as bowl closing.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Bowl Closing</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">This term is specific to 'self-cleaning' centrifuges. In this case, the centrifuge bowl requires water to push the operating slide and, subsequently, the sliding piston to form the seal. This event of the piston moving within the bowl to form the seal is known as bowl closing.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Bowl Opening</td>
-            <td class="px-4 py-3 align-top border border-black">Bowl Shoot, Sludge Dump</td>
-            <td class="px-4 py-3 align-top border border-black">Bowl opening is the momentary event where the sliding piston is activated to move downward, exposing the sludge ejection ports. The high centrifugal forces cause the sludge to exit the bowl in a short period. This event is often triggered by a pulse of high-pressure water in the operating water system.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Bowl Opening</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Bowl Shoot, Sludge Dump</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Bowl opening is the momentary event where the sliding piston is activated to move downward, exposing the sludge ejection ports. The high centrifugal forces cause the sludge to exit the bowl in a short period. This event is often triggered by a pulse of high-pressure water in the operating water system.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Break Over</td>
-            <td class="px-4 py-3 align-top border border-black">Liquid Seal Break</td>
-            <td class="px-4 py-3 align-top border border-black">Break over refers to the phenomenon where the lighter fluid (liquid/liquid separation) escapes the centrifuge bowl through the passage designed for the heavy fluid. Liquid seal breaks can occur due to multiple causes. It could be caused by the bowl not being primed before the lighter fluid flows into the bowl. In the absence of the heavy liquid, the lighter fluid exits the bowl through the passage designed for the heavier fluid. It could also happen if the gravity disc installed in the centrifuge is too large. In this case, the heavy liquid column within the bowl does not have adequate hydrostatic pressure to balance the lighter fluid pressure. The lighter fluid can push out the heavier fluid and escape through the path designed for the heavy liquid.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Break Over</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Liquid Seal Break</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Break over refers to the phenomenon where the lighter fluid (liquid/liquid separation) escapes the centrifuge bowl through the passage designed for the heavy fluid. Liquid seal breaks can occur due to multiple causes. It could be caused by the bowl not being primed before the lighter fluid flows into the bowl. In the absence of the heavy liquid, the lighter fluid exits the bowl through the passage designed for the heavier fluid. It could also happen if the gravity disc installed in the centrifuge is too large. In this case, the heavy liquid column within the bowl does not have adequate hydrostatic pressure to balance the lighter fluid pressure. The lighter fluid can push out the heavier fluid and escape through the path designed for the heavy liquid.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Clarifier (Configuration)</td>
-            <td class="px-4 py-3 align-top border border-black">Liquid/Solid Centrifuge</td>
-            <td class="px-4 py-3 align-top border border-black">A clarifier is a disc centrifuge configured to separate one liquid phase from solids. In other words, a two-phase centrifuge. <em>An example of a centrifuge in clarifier configuration would be one set up to separate fine solids from lube oil.</em></td>
+            <td class="px-4 py-3 align-top border border-gray-300">Clarifier (Configuration)</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Liquid/Solid Centrifuge</td>
+            <td class="px-4 py-3 align-top border border-gray-300">A clarifier is a disc centrifuge configured to separate one liquid phase from solids. In other words, a two-phase centrifuge. <em>An example of a centrifuge in clarifier configuration would be one set up to separate fine solids from lube oil.</em></td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Concentrator Centrifuge</td>
-            <td class="px-4 py-3 align-top border border-black">Liquid/Liquid/Solid Centrifuge</td>
-            <td class="px-4 py-3 align-top border border-black">A three-phase centrifuge is designed to separate two liquids and solids simultaneously. However, a centrifuge specifically designed for a larger proportion of the heavy liquid than the lighter liquid is a concentrator. <em>A machining coolant centrifuge is an example of a concentrator centrifuge.</em> It is designed to separate small amounts of tramp oil (light phase) from large volumes of coolant (water).</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Concentrator Centrifuge</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Liquid/Liquid/Solid Centrifuge</td>
+            <td class="px-4 py-3 align-top border border-gray-300">A three-phase centrifuge is designed to separate two liquids and solids simultaneously. However, a centrifuge specifically designed for a larger proportion of the heavy liquid than the lighter liquid is a concentrator. <em>A machining coolant centrifuge is an example of a concentrator centrifuge.</em> It is designed to separate small amounts of tramp oil (light phase) from large volumes of coolant (water).</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Displacement Water</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">In simple terms, displacement water is supplied to the centrifuge bowl before the sludge shoot cycle. The purpose of the displacement water is to replace the oil in the centrifuge bowl to reduce oil losses during the sludge discharge.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Displacement Water</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">In simple terms, displacement water is supplied to the centrifuge bowl before the sludge shoot cycle. The purpose of the displacement water is to replace the oil in the centrifuge bowl to reduce oil losses during the sludge discharge.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Drain Time</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">During the bowl open (shoot) part of the process, the centrifuge operating water system is flooded with water in the chamber above the operating slide. The drain time is between the opening and closing sequences to allow this opening water to escape the bowl. This is to ensure that the closing operation of the bowl is accomplished smoothly.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Drain Time</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">During the bowl open (shoot) part of the process, the centrifuge operating water system is flooded with water in the chamber above the operating slide. The drain time is between the opening and closing sequences to allow this opening water to escape the bowl. This is to ensure that the closing operation of the bowl is accomplished smoothly.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Heavy Phase</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">The heavy phase refers to the liquid with the higher specific gravity in the mix of liquids separated by the centrifuge. In the case of oil and water, water is the heavy phase. This term is only applicable to the separation of two liquids.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Heavy Phase</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">The heavy phase refers to the liquid with the higher specific gravity in the mix of liquids separated by the centrifuge. In the case of oil and water, water is the heavy phase. This term is only applicable to the separation of two liquids.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Light Phase</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">Following the above, the light phase is the liquid with the lower specific gravity in the mix of liquids being separated. In the case of oil and water, oil is the light phase. This term is also only applicable to the separation of two liquids.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Light Phase</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Following the above, the light phase is the liquid with the lower specific gravity in the mix of liquids being separated. In the case of oil and water, oil is the light phase. This term is also only applicable to the separation of two liquids.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Liquid-Liquid Interface</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">During the separation of two liquids, the liquids form concentric columns within the bowl. The liquid-liquid interface is the boundary between these liquids within the bowl.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Liquid-Liquid Interface</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">During the separation of two liquids, the liquids form concentric columns within the bowl. The liquid-liquid interface is the boundary between these liquids within the bowl.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black">Liquid Seal</td>
-            <td class="px-4 py-3 align-top border border-black">Bowl Prime, Priming Liquid</td>
-            <td class="px-4 py-3 align-top border border-black">The liquid seal refers to introducing the heavier phase into the centrifuge bowl before the process liquid. The centrifuge bowl's design requires the heavy phase space within the bowl to be filled before the light phase enters the bowl. This prevents the light phase from exiting the bowl through the heavy phase pathway. A liquid seal is needed only in liquid/liquid separation cases wherein the lighter phase is the predominant liquid phase.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Liquid Seal</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Bowl Prime, Priming Liquid</td>
+            <td class="px-4 py-3 align-top border border-gray-300">The liquid seal refers to introducing the heavier phase into the centrifuge bowl before the process liquid. The centrifuge bowl's design requires the heavy phase space within the bowl to be filled before the light phase enters the bowl. This prevents the light phase from exiting the bowl through the heavy phase pathway. A liquid seal is needed only in liquid/liquid separation cases wherein the lighter phase is the predominant liquid phase.</td>
           </tr>
           <tr class="border-b border-gray-100">
-            <td class="px-4 py-3 align-top border border-black"><a href="/disc-stack-centrifuge-operating-water/" target="_blank" rel="noreferrer noopener">Operating Water</a></td>
-            <td class="px-4 py-3 align-top border border-black">Closing Water, Opening Water</td>
-            <td class="px-4 py-3 align-top border border-black">A self-cleaning centrifuge bowl ejects the separated solids by operating the sliding piston through a hydraulic mechanism. The operating water is the term for the water used for this operation.</td>
+            <td class="px-4 py-3 align-top border border-gray-300"><a href="/disc-stack-centrifuge-operating-water/" target="_blank" rel="noreferrer noopener">Operating Water</a></td>
+            <td class="px-4 py-3 align-top border border-gray-300">Closing Water, Opening Water</td>
+            <td class="px-4 py-3 align-top border border-gray-300">A self-cleaning centrifuge bowl ejects the separated solids by operating the sliding piston through a hydraulic mechanism. The operating water is the term for the water used for this operation.</td>
           </tr>
           <tr>
-            <td class="px-4 py-3 align-top border border-black">Purifier Centrifuge</td>
-            <td class="px-4 py-3 align-top border border-black">&nbsp;</td>
-            <td class="px-4 py-3 align-top border border-black">As explained above, a three-phase centrifuge separates two liquids and solids simultaneously. However, a centrifuge specifically designed for a smaller proportion of the heavy liquid than the lighter liquid is a purifier. A diesel fuel centrifuge is an example of a purifier centrifuge. It is designed to separate small amounts of water (heavy phase) from large diesel volumes.</td>
+            <td class="px-4 py-3 align-top border border-gray-300">Purifier Centrifuge</td>
+            <td class="px-4 py-3 align-top border border-gray-300">&nbsp;</td>
+            <td class="px-4 py-3 align-top border border-gray-300">As explained above, a three-phase centrifuge separates two liquids and solids simultaneously. However, a centrifuge specifically designed for a smaller proportion of the heavy liquid than the lighter liquid is a purifier. A diesel fuel centrifuge is an example of a purifier centrifuge. It is designed to separate small amounts of water (heavy phase) from large diesel volumes.</td>
           </tr>
         </tbody>
       </table>

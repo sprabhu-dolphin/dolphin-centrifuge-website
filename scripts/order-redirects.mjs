@@ -20,6 +20,15 @@ export function orderRedirects(text) {
     if (!line || line.startsWith('#')) continue;
     (isDynamic(line.split(/\s+/)[0]) ? dynamics : statics).push(line);
   }
+  // An old address listed only with its final slash returned 404 without it: add the no-slash twin.
+  const known = new Set(statics.map((line) => line.split(/\s+/)[0]));
+  for (const line of [...statics]) {
+    const [from, ...rest] = line.split(/\s+/);
+    const bare = from.replace(/\/$/, '');
+    if (from === bare || !bare || known.has(bare) || rest[0] === from) continue;
+    known.add(bare);
+    statics.push([bare, ...rest].join(' '));
+  }
   if (statics.length > MAX_STATIC) throw new Error(`_redirects: ${statics.length} static rules, limit ${MAX_STATIC}`);
   if (dynamics.length > MAX_DYNAMIC) throw new Error(`_redirects: ${dynamics.length} dynamic rules, limit ${MAX_DYNAMIC}`);
   const out = ['# Static rules (no wildcard or placeholder), first, so they never count against the 100 dynamic-rule limit', ...statics, '', '# Dynamic rules (wildcards and placeholders)', ...dynamics, ''];

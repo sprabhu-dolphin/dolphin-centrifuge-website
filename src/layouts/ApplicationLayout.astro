@@ -427,6 +427,27 @@ const breadcrumbs = [
     transition: color 0.15s;
   }
 
+  /* A linked heading or table label keeps the weight of its unlinked neighbours,
+     so equal items look equal (2026-12-31). */
+  .prose-dolphin :is(h2, h3, h4, h5, th) a {
+    font-weight: inherit;
+  }
+
+  .prose-dolphin h5 {
+    font-family: var(--font-family-heading);
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--color-text);
+    margin-top: 1rem;
+    margin-bottom: 0.375rem;
+  }
+
+  /* Bold text inside a white-on-dark callout keeps the callout colour. */
+  .prose-dolphin [class~="text-white"] :is(p, li) > strong,
+  .prose-dolphin [class~="text-white"] > strong {
+    color: inherit;
+  }
+
   /* Override: links with text-white class (e.g. inside dark navy CTA boxes)
      must stay white - prose rule above would make them invisible otherwise */
   .prose-dolphin p a.text-white,
@@ -537,6 +558,19 @@ const breadcrumbs = [
   .prose-dolphin img.img-cap-700 { max-width: 700px !important; width: 100% !important; }
   .prose-dolphin img.img-cap-800 { max-width: 800px !important; width: 100% !important; }
 
+  /* Phone cue above a table that is wider than the screen (added by the script below). */
+  .swipe-cue {
+    display: none;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-text-light);
+    text-align: right;
+    margin: 0.75rem 0 0.25rem;
+  }
+  @media (max-width: 767px) {
+    .swipe-cue.is-on { display: block; }
+  }
+
   .prose-dolphin table {
     width: 100%;
     border-collapse: collapse;
@@ -632,7 +666,7 @@ const breadcrumbs = [
   }
 
   .prose-dolphin figure img {
-    margin: 0 !important;
+    margin: 0 auto !important;
     display: block;
     width: 100%;
     border-radius: 0 !important;
@@ -694,3 +728,19 @@ const breadcrumbs = [
     text-decoration-color: revert-layer;
   }
 </style>
+
+<script>
+  // Wide tables scroll sideways on a phone but look cut off. Put a small cue above each one that needs it.
+  const wideBoxes = Array.from(document.querySelectorAll<HTMLElement>('article .overflow-x-auto')).filter((box) => box.querySelector('table'));
+  const cues = wideBoxes.map((box) => {
+    const cue = document.createElement('div');
+    cue.className = 'swipe-cue';
+    cue.setAttribute('aria-hidden', 'true');
+    cue.textContent = 'Swipe table sideways \u2192';
+    box.before(cue);
+    return cue;
+  });
+  const updateCues = () => wideBoxes.forEach((box, i) => cues[i].classList.toggle('is-on', box.scrollWidth > box.clientWidth + 8));
+  updateCues();
+  window.addEventListener('resize', updateCues, { passive: true });
+</script>
