@@ -37,7 +37,7 @@ export const SITE_CHANGES = [
   { date: '2026-12-28', kind: 'content', label: 'Owner\'s own old-site FAQs put back where missing or changed (29 FAQs)', pages: [], ref: 'PR 134' },
   { date: '2026-12-28', kind: 'content', label: 'Batch 1: agent text rewritten in the owner\'s voice (11 pages, site-wide banner)', pages: ['/sample-testing-case-studies/', '/epc-industrial-centrifuge-systems/', '/disc-stack-centrifuge-lubrication/', '/machining-coolant-recovery-centrifuge/', '/industrial-washer-fluid-centrifuge/', '/used-vs-remanufactured-alfa-laval-centrifuge/', '/food-industry-wastewater-centrifuge/', '/industrial-centrifuge-controls/', '/turbine-oil-centrifuge-power-plants/', '/industrial-centrifuge-design/'], ref: 'PR 135' },
   { date: '2026-12-30', kind: 'content', label: 'Batch 2: agent text rewritten in the owner\'s voice (all remaining pages)', pages: [], ref: 'PR 137' },
-  { date: '2026-12-31', kind: 'content', label: 'Readability and phone layout fixed site-wide, schema @context on 2 pages, 50 old no-slash addresses redirected (no wording changed)', pages: ['/crude-oil-centrifuge/', '/explosion-proof-centrifuge/'], ref: 'readability-and-site-audit' },
+  { date: '2026-12-30', kind: 'content', label: 'Readability and phone layout fixed site-wide, schema @context on 2 pages, 50 old no-slash addresses redirected (no wording changed)', pages: ['/crude-oil-centrifuge/', '/explosion-proof-centrifuge/'], ref: 'readability-and-site-audit' },
 ];
 
 // Weekly visibility snapshot: numbers no API gives us, copied by hand each week (weekly ranking check).
