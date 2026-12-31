@@ -154,7 +154,7 @@ async function loadWorker() {
 async function rpc(worker, method, params, id = 1) {
   const response = await worker.fetch(new Request('http://127.0.0.1/mcp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'x-dolphin-via': 'site-helpers' },
     body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
   }), {});
   assert.equal(response.status, 200, method);
