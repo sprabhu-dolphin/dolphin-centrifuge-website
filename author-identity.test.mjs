@@ -129,9 +129,13 @@ test('every built Sanjay Person node uses the canonical identity and credential'
 
   assert.ok(personCount > 100, `expected broad sitewide Person coverage; found ${personCount}`);
 
-  const sampleArticle = read('dist/disc-stack-centrifuge/index.html');
-  assert.match(
-    sampleArticle,
-    /href="\/authors\/sanjay-prabhu\/"[^>]*rel="author"/,
-  );
+  // Owner ruling 2026-12-30: byline on articles only, once, below the article.
+  const byline = /href="\/authors\/sanjay-prabhu\/"[^>]*rel="author"/g;
+  const article = read('dist/disc-stack-centrifuge-performance/index.html');
+  assert.equal((article.match(byline) || []).length, 1);
+  assert.ok(article.search(byline) > article.indexOf('</article>'));
+  for (const page of ['index.html', 'disc-stack-centrifuge/index.html', 'about-dolphin-centrifuge/index.html']) {
+    const visible = read(`dist/${page}`).replace(/<script[\s\S]*?<\/script>/g, '');
+    assert.doesNotMatch(visible, /Sanjay|Prabhu/i, page);
+  }
 });

@@ -36,7 +36,7 @@ export const UARK_SENIOR_WALK_DATA_URL =
 
 /** Canonical positioning line (docs/DAYLIGHT_PLAN.md, "The message"). */
 export const ORG_POSITIONING =
-  'Dolphin Centrifuge is the independent specialist in Alfa Laval centrifuges: remanufactured machines, turnkey systems, parts, and service, built on the Alfa Laval experience of its founder, Sanjay Prabhu, since 1986.';
+  'Dolphin Centrifuge is the independent specialist in Alfa Laval centrifuges: remanufactured machines, turnkey systems, parts, and service, built on the Alfa Laval experience of its founder since 1986.';
 
 /** Independence statement. Dolphin is never described as authorized or affiliated. */
 export const ORG_NON_AFFILIATION =
