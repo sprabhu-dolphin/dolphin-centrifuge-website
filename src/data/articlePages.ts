@@ -57,15 +57,18 @@ export const isArticlePage = (pathname: string): boolean =>
   ARTICLE_SLUGS.has(pathname.replace(/^\/+|\/+$/g, ''));
 
 /**
- * Posts credited to Jim Kraft on the old WordPress site (LW.xml dc:creator) and
- * not signed by anyone else in the text. Owner ruling 2026-12-31: restore him.
+ * Posts credited to Jim Kraft on the old WordPress site (LW.xml dc:creator).
+ * Owner ruling 2026-12-31: every old post credited to Jim stays with Jim; aim for
+ * about 10-15% of the blog, new ones on controls.
  * Only add a post here if Jim wrote it.
  */
 export const JIM_KRAFT_SLUGS = new Set<string>([
   'centrifuge-rcf-rpm-difference-calculation',
   'crude-oil-tank-bottom-recovery-centrifuge',
   'decanter-centrifuge-vibration',
+  'disc-stack-centrifuge-efficiency',
   'disc-stack-centrifuge-vibration',
+  'waste-oil-emulsion-centrifuge',
 ]);
 
 export const isJimKraftPost = (pathname: string): boolean =>

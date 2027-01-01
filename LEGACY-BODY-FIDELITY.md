@@ -245,4 +245,4 @@ Owner name (owner ruling 2026-12-30): "keep my name only on the articles at the 
 
 Byline wording (owner ruling 2026-12-31): "by Sanjay Prabhu MSME Engineering Manager", only at the bottom of blog posts. Do not use "Owner and Chief Engineer" in visible text there.
 
-Jim Kraft byline (owner ruling 2026-12-31): the posts credited to him on the old site carry "by Jim Kraft". Add his name only to posts he wrote.
+Jim Kraft byline (owner ruling 2026-12-31): all six posts credited to him on the old site carry "by Jim Kraft". Target about 10-15% of the blog, with new Jim posts on controls topics. Add his name only to posts he wrote.
