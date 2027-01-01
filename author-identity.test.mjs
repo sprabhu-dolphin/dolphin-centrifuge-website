@@ -131,7 +131,7 @@ test('every built Sanjay Person node uses the canonical identity and credential'
 
   // Owner ruling 2026-12-30: byline on articles only, once, below the article.
   const byline = /href="\/authors\/sanjay-prabhu\/"[^>]*rel="author"/g;
-  const article = read('dist/disc-stack-centrifuge-vibration/index.html');
+  const article = read('dist/disc-stack-centrifuge-efficiency/index.html');
   assert.equal((article.match(byline) || []).length, 1);
   assert.ok(article.search(byline) > article.indexOf('</article>'));
   for (const page of ['index.html', 'disc-stack-centrifuge/index.html', 'about-dolphin-centrifuge/index.html']) {

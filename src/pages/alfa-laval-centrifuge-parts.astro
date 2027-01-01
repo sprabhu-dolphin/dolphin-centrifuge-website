@@ -197,19 +197,19 @@ const relatedProducts = [
       <!-- Customer info -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
         <div>
-          <label for="parts-name" class="block text-sm font-semibold text-navy mb-1">Your Name <span class="text-red-600">*</span></label>
+          <label for="parts-name" class="block text-sm font-semibold text-navy mb-1">Your Name <span class="text-red-700">*</span></label>
           <input type="text" id="parts-name" name="name" required class="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold">
         </div>
         <div>
-          <label for="parts-company" class="block text-sm font-semibold text-navy mb-1">Company <span class="text-red-600">*</span></label>
+          <label for="parts-company" class="block text-sm font-semibold text-navy mb-1">Company <span class="text-red-700">*</span></label>
           <input type="text" id="parts-company" name="company" required class="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold">
         </div>
         <div>
-          <label for="parts-email" class="block text-sm font-semibold text-navy mb-1">Email <span class="text-red-600">*</span></label>
+          <label for="parts-email" class="block text-sm font-semibold text-navy mb-1">Email <span class="text-red-700">*</span></label>
           <input type="email" id="parts-email" name="email" required class="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold">
         </div>
         <div>
-          <label for="parts-phone" class="block text-sm font-semibold text-navy mb-1">Phone <span class="text-red-600">*</span></label>
+          <label for="parts-phone" class="block text-sm font-semibold text-navy mb-1">Phone <span class="text-red-700">*</span></label>
           <input type="tel" id="parts-phone" name="phone" required class="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold">
         </div>
       </div>
@@ -219,7 +219,7 @@ const relatedProducts = [
         <h3 class="text-lg font-semibold text-navy mb-3">Parts List</h3>
         <div class="overflow-x-auto">
           <table class="w-full text-sm border-collapse">
-            <thead>
+            <thead class="max-sm:hidden">
               <tr class="bg-navy text-white text-left">
                 <th class="px-3 py-2 font-semibold">Part Number <span class="text-gold">*</span></th>
                 <th class="px-3 py-2 font-semibold">Description <span class="text-gold">*</span></th>
@@ -246,7 +246,7 @@ const relatedProducts = [
     </form>
   </section>
 
-  <script is:inline src="/form-fallback.js" defer></script>
+  <script is:inline src="/form-fallback.js?v=20261231" defer></script>
   <script define:vars={{ contactWorkerPartsUrl }}>
     (function() {
       const WORKER_URL = contactWorkerPartsUrl;
@@ -259,12 +259,12 @@ const relatedProducts = [
 
       function makeRow() {
         const tr = document.createElement('tr');
-        tr.className = 'border-b border-gray-200';
+        tr.className = 'border-b border-gray-200 max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-center max-sm:py-2';
         tr.innerHTML = ''
-          + '<td class="px-2 py-2"><input type="text" name="part_number" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold font-mono text-sm" autocomplete="off"></td>'
-          + '<td class="px-2 py-2"><input type="text" name="description" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
-          + '<td class="px-2 py-2"><input type="number" name="quantity" min="1" step="1" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
-          + '<td class="px-2 py-2 text-center"><button type="button" class="remove-row-btn text-red-600 hover:text-red-800 font-bold text-2xl leading-none w-8 h-8" aria-label="Remove or clear row" title="Remove or clear row">&minus;</button></td>';
+          + '<td class="px-2 py-2 max-sm:order-1"><input type="text" aria-label="Part number" placeholder="Part number *" name="part_number" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold font-mono text-sm" autocomplete="off"></td>'
+          + '<td class="px-2 py-2 max-sm:order-3 max-sm:col-span-2"><input type="text" aria-label="Description" placeholder="Description *" name="description" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
+          + '<td class="px-2 py-2 max-sm:order-4 max-sm:col-span-2"><input type="number" aria-label="Quantity" placeholder="Quantity *" name="quantity" min="1" step="1" class="w-full px-2 py-1.5 border border-gray-300 rounded focus:outline-none focus:border-gold" autocomplete="off"></td>'
+          + '<td class="px-2 py-2 text-center max-sm:order-2"><button type="button" class="remove-row-btn text-red-600 hover:text-red-800 font-bold text-2xl leading-none w-8 h-8" aria-label="Remove or clear row" title="Remove or clear row">&minus;</button></td>';
         return tr;
       }
 
@@ -734,7 +734,7 @@ const relatedProducts = [
         </tr>
         <tr>
           <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100 w-40">MAB</th>
-          <td class="px-4 py-2 border-t border-gray-100">102, <a href="/alfa-laval-mab-103-centrifuge/" class="text-navy hover:text-gold">103</a>, <a href="/alfa-laval-mab-104-centrifuge/" class="text-navy hover:text-gold">104</a>, <a href="/alfa-laval-mab-centrifuge/" class="text-navy hover:text-gold">204, 205, 206, 207, 209</a></td>
+          <td class="px-4 py-2 border-t border-gray-100">102, <a href="/alfa-laval-mab-103-centrifuge/" class="text-navy hover:text-gold-darker">103</a>, <a href="/alfa-laval-mab-104-centrifuge/" class="text-navy hover:text-gold-darker">104</a>, <a href="/alfa-laval-mab-centrifuge/" class="text-navy hover:text-gold-darker">204, 205, 206, 207, 209</a></td>
         </tr>
         <tr class="bg-gray-50">
           <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100">MIB</th>
@@ -748,11 +748,11 @@ const relatedProducts = [
           <th scope="row" colspan="2" class="px-4 py-2 font-bold italic border-t border-gray-100">Self-Cleaning Centrifuges</th>
         </tr>
         <tr class="bg-gray-50">
-          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/stainless-steel-centrifuge/" class="text-navy hover:text-gold">AFPX</a></th>
+          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/stainless-steel-centrifuge/" class="text-navy hover:text-gold-darker">AFPX</a></th>
           <td class="px-4 py-2 border-t border-gray-100">407, 510, 213, 313, 413</td>
         </tr>
         <tr>
-          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/stainless-steel-centrifuge/" class="text-navy hover:text-gold">BRPX</a></th>
+          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/stainless-steel-centrifuge/" class="text-navy hover:text-gold-darker">BRPX</a></th>
           <td class="px-4 py-2 border-t border-gray-100">207, 309, 213, 313, 413</td>
         </tr>
         <tr class="bg-gray-50">
@@ -760,11 +760,11 @@ const relatedProducts = [
           <td class="px-4 py-2 border-t border-gray-100">204, 205, 207, 210, 309, 313</td>
         </tr>
         <tr>
-          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/alfa-laval-mopx-207-centrifuge/" class="text-navy hover:text-gold">MOPX</a></th>
+          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/alfa-laval-mopx-207-centrifuge/" class="text-navy hover:text-gold-darker">MOPX</a></th>
           <td class="px-4 py-2 border-t border-gray-100">205, 207, 210, 213, 306, 308, 309, 310</td>
         </tr>
         <tr class="bg-gray-50">
-          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/alfa-laval-whpx-405/" class="text-navy hover:text-gold">WHPX</a></th>
+          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/alfa-laval-whpx-405/" class="text-navy hover:text-gold-darker">WHPX</a></th>
           <td class="px-4 py-2 border-t border-gray-100">405, 207, 409, 413, 505, 507, 510, 513</td>
         </tr>
         <tr>
@@ -784,8 +784,8 @@ const relatedProducts = [
           <td class="px-4 py-2 border-t border-gray-100">307</td>
         </tr>
         <tr>
-          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/alfa-laval-wspx-303-centrifuge/" class="text-navy hover:text-gold">WSPX</a></th>
-          <td class="px-4 py-2 border-t border-gray-100">204, <a href="/alfa-laval-wspx-303-centrifuge/" class="text-navy hover:text-gold">303</a>, <a href="/alfa-laval-wspx-307/" class="text-navy hover:text-gold">307</a>, 407</td>
+          <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100"><a href="/alfa-laval-wspx-303-centrifuge/" class="text-navy hover:text-gold-darker">WSPX</a></th>
+          <td class="px-4 py-2 border-t border-gray-100">204, <a href="/alfa-laval-wspx-303-centrifuge/" class="text-navy hover:text-gold-darker">303</a>, <a href="/alfa-laval-wspx-307/" class="text-navy hover:text-gold-darker">307</a>, 407</td>
         </tr>
         <tr class="bg-gray-50">
           <th scope="row" class="px-4 py-2 font-bold border-t border-gray-100">PU - PA</th>

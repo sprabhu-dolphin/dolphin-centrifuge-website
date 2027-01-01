@@ -242,3 +242,7 @@ Every word that was in the legacy page should be on the astro page, word for wor
 Founding line (owner ruling 2026-12-13): "In the centrifuge business since 1982. A Michigan corporation since 2002." Schema foundingDate stays 2002 (matches Michigan LARA, entity 800598567, filed 2002-08-12). Never name the country of the 1982 business. Founder experience "since 1986" is a separate, personal claim and stays.
 
 Owner name (owner ruling 2026-12-30): "keep my name only on the articles at the very bottom. But everywhere else in the website, there's no need for my name." Article pages are listed in `src/data/articlePages.ts`; the byline renders once, below the article. No other visible page text, title or meta description names him. The founding line above is unchanged.
+
+Byline wording (owner ruling 2026-12-31): "by Sanjay Prabhu MSME Engineering Manager", only at the bottom of blog posts. Do not use "Owner and Chief Engineer" in visible text there.
+
+Jim Kraft byline (owner ruling 2026-12-31): the posts credited to him on the old site carry "by Jim Kraft". Add his name only to posts he wrote.

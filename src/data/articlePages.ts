@@ -1,5 +1,5 @@
 /**
- * Pages that are articles written by Sanjay Prabhu.
+ * Blog posts that carry an author byline.
  *
  * Owner ruling 2026-12-30: his name appears only on these pages, once, at the
  * very bottom. Product, service, company and category pages do not name him.
@@ -13,6 +13,7 @@ export const ARTICLE_SLUGS = new Set<string>([
   'centrifuge-clogged-bowl-discs',
   'centrifuge-product-loss-during-discharge',
   'centrifuge-rcf-rpm-difference-calculation',
+  'crude-oil-tank-bottom-recovery-centrifuge',
   'decanter-centrifuge-differential-speed',
   'decanter-centrifuge-optimization',
   'decanter-centrifuge-pond-depth',
@@ -54,3 +55,18 @@ export const ARTICLE_SLUGS = new Set<string>([
 
 export const isArticlePage = (pathname: string): boolean =>
   ARTICLE_SLUGS.has(pathname.replace(/^\/+|\/+$/g, ''));
+
+/**
+ * Posts credited to Jim Kraft on the old WordPress site (LW.xml dc:creator) and
+ * not signed by anyone else in the text. Owner ruling 2026-12-31: restore him.
+ * Only add a post here if Jim wrote it.
+ */
+export const JIM_KRAFT_SLUGS = new Set<string>([
+  'centrifuge-rcf-rpm-difference-calculation',
+  'crude-oil-tank-bottom-recovery-centrifuge',
+  'decanter-centrifuge-vibration',
+  'disc-stack-centrifuge-vibration',
+]);
+
+export const isJimKraftPost = (pathname: string): boolean =>
+  JIM_KRAFT_SLUGS.has(pathname.replace(/^\/+|\/+$/g, ''));

@@ -1504,6 +1504,7 @@ async function pullLeadMonitorD1(env, startDate, endExclusive) {
     WHERE +deleted = 0
       AND created_at >= ?
       AND created_at < ?
+      AND coalesce(admin_notes,'') NOT LIKE '%SUSPECT:%'
       AND ${D1_TEST_EXCLUSION_SQL}
   `).bind(startDate, endExclusive).all();
 
@@ -3064,7 +3065,7 @@ async function handleAdminWeeklyReport(request, env) {
       leads: leads.map(r => {
         const lead = {
           date: String(r.created_at || '').slice(0, 10),
-          name: [r.contact_name || r.first_name, r.last_name].filter(Boolean).join(' ').trim() || '',
+          name: String(r.contact_name || [r.first_name, r.last_name].filter(Boolean).join(' ')).trim(),
           company: r.contact_company || r.company || '',
           grade: r.grade || null,
           source: [r.attribution_source, r.attribution_medium].filter(Boolean).join('/') || 'direct',
@@ -3166,6 +3167,11 @@ async function handleAdminBackfillGrades(request, env) {
 function cleanText(value, max = 500) {
   if (value === undefined || value === null) return '';
   return String(value).trim().slice(0, max);
+}
+
+// Sender display name for the inquiry email: characters that break an address header are removed.
+export function senderName(...parts) {
+  return parts.join(' ').replace(/["<>,;:@()\[\]\\\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Website inquiry';
 }
 
 function esc(value) {
@@ -4763,20 +4769,27 @@ async function handlePartsSubmit(request, env, ctx) {
     }
 
     // Owner ruling 2026-12-16: a post that could not be stored is ALWAYS emailed (marked NOT SAVED); there is no daily cap on these.
-    const resendResponse = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: 'Dolphin Centrifuge <noreply@dolphincentrifuge.com>',
-        to: formNotifyRecipients(env),
-        reply_to: email,
-        subject: suspectSubject(suspect) + (stored ? subject : subject + ' | NOT SAVED TO DASHBOARD'),
-        html: html,
-      }),
-    });
+    // A network throw is handled like a failed send (status 0), as on the contact form: the saved request is marked not emailed.
+    let resendResponse;
+    try {
+      resendResponse = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: 'Dolphin Centrifuge <noreply@dolphincentrifuge.com>',
+          to: formNotifyRecipients(env),
+          reply_to: email,
+          subject: suspectSubject(suspect) + (stored ? subject : subject + ' | NOT SAVED TO DASHBOARD'),
+          html: html,
+        }),
+      });
+    } catch (sendErr) {
+      console.error('Resend API unreachable (parts):', sendErr && sendErr.message);
+      resendResponse = { ok: false, status: 0 };
+    }
 
     // The visitor is told "received" only when the lead reached sales (email) or was stored (dashboard).
     // If only one of the two worked, say so where the owner will see it.
@@ -5060,19 +5073,19 @@ async function handleFormSubmit(request, env, ctx) {
 <body style="margin:0; padding:20px; font-family:Arial,sans-serif; background-color:#ffffff;">
   <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; max-width:640px;">
     ${sectionHeader('Customer Details')}
-    ${row('Name', `${firstName} ${lastName}`, false)}
-    ${row('Company Name', company, true)}
-    ${row('Email', `<a href="mailto:${email}" style="color:#1155CC;">${email}</a>`, false)}
-    ${row('Phone', phoneDisplay, true)}
-    ${row('Preferred method of contact:', callFromDolphin ? `<strong>${contactMethodLabel}</strong>` : contactMethodLabel, false, callFromDolphin ? '#FFE0B2' : null)}
-    ${row('Country', countryDisplay, true)}
-    ${row('US State', usState || '—', false)}
+    ${row('Name', esc(`${firstName} ${lastName}`), false)}
+    ${row('Company Name', esc(company), true)}
+    ${row('Email', `<a href="mailto:${esc(email)}" style="color:#1155CC;">${esc(email)}</a>`, false)}
+    ${row('Phone', esc(phoneDisplay), true)}
+    ${row('Preferred method of contact:', callFromDolphin ? `<strong>${esc(contactMethodLabel)}</strong>` : esc(contactMethodLabel), false, callFromDolphin ? '#FFE0B2' : null)}
+    ${row('Country', esc(countryDisplay), true)}
+    ${row('US State', esc(usState) || '—', false)}
     ${sectionHeader('Application Details')}
-    ${row('Type of Fluid', fluidType, false)}
-    ${row('Required Flow Rate', capacity, true)}
-    ${row('Percentage of Solids by Volume', solidsPercentage || '—', false)}
-    ${row('Do you require a New Centrifuge or is a Remanufactured centrifuge acceptable?', conditionLabel, true)}
-    ${row('Additional Details', additionalDetails ? additionalDetails.replace(/\n/g, '<br>') : '—', false)}
+    ${row('Type of Fluid', esc(fluidType), false)}
+    ${row('Required Flow Rate', esc(capacity), true)}
+    ${row('Percentage of Solids by Volume', esc(solidsPercentage) || '—', false)}
+    ${row('Do you require a New Centrifuge or is a Remanufactured centrifuge acceptable?', esc(conditionLabel), true)}
+    ${row('Additional Details', additionalDetails ? esc(additionalDetails).replace(/\n/g, '<br>') : '—', false)}
   </table>
 </body>
 </html>`;
@@ -5128,7 +5141,7 @@ async function handleFormSubmit(request, env, ctx) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from:     `${firstName} ${lastName} <noreply@dolphincentrifuge.com>`,
+          from:     `${senderName(firstName, lastName)} <noreply@dolphincentrifuge.com>`,
           to:       formNotifyRecipients(env),
           reply_to: email,
           subject:  `${suspectSubject(suspect)}Centrifuge Information Request | ${firstName} ${lastName}${viaMcp ? ' | via AI agent (MCP)' : ''}${stored ? '' : ' | NOT SAVED TO DASHBOARD'}`,
@@ -5170,16 +5183,16 @@ async function handleFormSubmit(request, env, ctx) {
             <td style="padding:8px 12px; font-weight:bold; border:1px solid #ddd;">Previous Match</td>
           </tr>
           <tr style="background:#f9f9f9;">
-            <td style="padding:8px 12px; border:1px solid #ddd;">${firstName} ${lastName}</td>
-            <td style="padding:8px 12px; border:1px solid #ddd;">${reconnectMatch.first_name} ${reconnectMatch.last_name}</td>
+            <td style="padding:8px 12px; border:1px solid #ddd;">${esc(firstName)} ${esc(lastName)}</td>
+            <td style="padding:8px 12px; border:1px solid #ddd;">${esc(reconnectMatch.first_name)} ${esc(reconnectMatch.last_name)}</td>
           </tr>
           <tr style="background:#ffffff;">
-            <td style="padding:8px 12px; border:1px solid #ddd;">${company}</td>
-            <td style="padding:8px 12px; border:1px solid #ddd;">${reconnectMatch.company}</td>
+            <td style="padding:8px 12px; border:1px solid #ddd;">${esc(company)}</td>
+            <td style="padding:8px 12px; border:1px solid #ddd;">${esc(reconnectMatch.company)}</td>
           </tr>
           <tr style="background:#f9f9f9;">
-            <td style="padding:8px 12px; border:1px solid #ddd;">${email}</td>
-            <td style="padding:8px 12px; border:1px solid #ddd;">${reconnectMatch.email}</td>
+            <td style="padding:8px 12px; border:1px solid #ddd;">${esc(email)}</td>
+            <td style="padding:8px 12px; border:1px solid #ddd;">${esc(reconnectMatch.email)}</td>
           </tr>
           <tr style="background:#ffffff;">
             <td style="padding:8px 12px; border:1px solid #ddd;">Submitted just now</td>

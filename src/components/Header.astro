@@ -163,15 +163,16 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
                 {item.appItems.map((app) => (
                   app.children ? (
                     <div class="app-flyout-group relative">
-                      <a
-                        href={app.href}
-                        class="flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-navy hover:bg-light-bg hover:text-gold-dark transition-colors"
+                      <button
+                        type="button"
+                        aria-expanded="false"
+                        class="w-full text-left cursor-pointer flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-navy hover:bg-light-bg hover:text-gold-darker transition-colors"
                       >
                         {app.label}
                         <svg class="w-3.5 h-3.5 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
                           <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
                         </svg>
-                      </a>
+                      </button>
                       {/* Flush left-full — no pl-1 gap */}
                       <div class="app-flyout-sub absolute left-full top-0">
                         {/* invisible hover bridge fills the 0px gap */}
@@ -186,7 +187,7 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
                       </div>
                     </div>
                   ) : (
-                    <a href={app.href} class="block px-4 py-2.5 text-sm font-semibold text-navy hover:bg-light-bg hover:text-gold-dark transition-colors">
+                    <a href={app.href} class="block px-4 py-2.5 text-sm font-semibold text-navy hover:bg-light-bg hover:text-gold-darker transition-colors">
                       {app.label}
                     </a>
                   )
@@ -252,7 +253,7 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
   {/* Mobile menu panel */}
   <div
     id="mobile-menu"
-    class="lg:hidden hidden bg-navy-dark border-t border-white/10 max-h-[calc(100vh-4rem)] overflow-y-auto"
+    class="lg:hidden hidden bg-navy-dark border-t border-white/10 max-h-[calc(100vh-4rem)] max-h-[calc(100dvh-4rem)] md:max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain"
     aria-hidden="true"
   >
     <div class="container-dolphin py-4 space-y-1">
@@ -270,21 +271,21 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
               {item.appItems.map((app) => (
                 app.children ? (
                   <div class="mt-2">
-                    <div class="px-4 py-1 text-xs font-bold text-gray-500 uppercase tracking-wider">{app.label}</div>
+                    <div class="px-4 py-1 text-sm font-bold text-gold uppercase tracking-wide">{app.label}</div>
                     {app.children.map((sub) => (
-                      <a href={sub.href} class="block px-6 py-1.5 text-sm text-gray-400 hover:text-gold transition-colors">
+                      <a href={sub.href} class="block px-6 py-1.5 text-sm font-medium text-gray-200 hover:text-gold transition-colors">
                         {sub.label}
                       </a>
                     ))}
                   </div>
                 ) : (
-                  <a href={app.href} class="block px-4 py-2 text-sm text-gray-300 font-medium hover:text-gold transition-colors">
+                  <a href={app.href} class="block px-4 py-2 text-sm font-medium text-gray-200 hover:text-gold transition-colors">
                     {app.label}
                   </a>
                 )
               ))}
               {item.footerLink && (
-                <a href={item.footerLink.href} class="block px-4 py-2 text-sm text-gray-500 italic hover:text-gold transition-colors mt-2">
+                <a href={item.footerLink.href} class="block px-4 py-2 text-sm font-medium text-gray-200 italic hover:text-gold transition-colors mt-2">
                   {item.footerLink.label} &rarr;
                 </a>
               )}
@@ -296,7 +297,7 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
               {item.children.map((child) => (
                 <a
                   href={child.href}
-                  class="block px-4 py-2 text-sm text-gray-400 hover:text-gold transition-colors"
+                  class="block px-4 py-2 text-sm font-medium text-gray-200 hover:text-gold transition-colors"
                 >
                   {child.label}
                 </a>
@@ -414,10 +415,38 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
       }, CLOSE_DELAY);
     }
 
-    root.addEventListener('mouseenter', open);
-    root.addEventListener('mouseleave', scheduleClose);
-    dropdown.addEventListener('mouseenter', open);
-    dropdown.addEventListener('mouseleave', scheduleClose);
+    // Keyboard: focus opens the menu, leaving it or Escape closes it.
+    // Touch: the first tap on the top link opens the menu, the second follows the link.
+    const topLink = root.querySelector<HTMLAnchorElement>(':scope > a');
+    topLink?.setAttribute('aria-haspopup', 'true');
+    let touchOpens = false;
+    topLink?.addEventListener('pointerdown', (event) => {
+      touchOpens = event.pointerType === 'touch' && !dropdown.classList.contains('nav-open');
+    });
+    topLink?.addEventListener('click', (event) => {
+      if (!touchOpens) return;
+      touchOpens = false;
+      event.preventDefault();
+      open();
+    });
+    root.addEventListener('focusin', open);
+    root.addEventListener('focusout', (event) => {
+      if (!root.contains(event.relatedTarget as Node | null)) scheduleClose();
+    });
+    root.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !dropdown.classList.contains('nav-open')) return;
+      topLink?.focus();
+      dropdown.classList.remove('nav-open');
+      arrow?.classList.remove('nav-arrow-open');
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!root.contains(event.target as Node)) scheduleClose();
+    });
+
+    root.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') open(); });
+    root.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') scheduleClose(); });
+    dropdown.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') open(); });
+    dropdown.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') scheduleClose(); });
   });
 
   // ── Applications sub-flyout: same JS delay pattern ─────────────────────────
@@ -428,22 +457,30 @@ const contactHref = isContactPage ? '#contact-form' : '/contact-for-alfa-laval-c
     if (!sub) return;
 
     let subTimer: ReturnType<typeof setTimeout> | null = null;
+    const trigger = group.querySelector<HTMLButtonElement>(':scope > button');
 
     function openSub() {
       if (subTimer) { clearTimeout(subTimer); subTimer = null; }
       sub!.classList.add('flyout-open');
+      trigger?.setAttribute('aria-expanded', 'true');
     }
 
     function scheduleSub() {
       subTimer = setTimeout(() => {
         sub!.classList.remove('flyout-open');
+        trigger?.setAttribute('aria-expanded', 'false');
       }, CLOSE_DELAY);
     }
 
-    group.addEventListener('mouseenter', openSub);
-    group.addEventListener('mouseleave', scheduleSub);
-    sub.addEventListener('mouseenter', openSub);
-    sub.addEventListener('mouseleave', scheduleSub);
+    trigger?.addEventListener('click', openSub);
+    group.addEventListener('focusin', openSub);
+    group.addEventListener('focusout', (event) => {
+      if (!group.contains(event.relatedTarget as Node | null)) scheduleSub();
+    });
+    group.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') openSub(); });
+    group.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') scheduleSub(); });
+    sub.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') openSub(); });
+    sub.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') scheduleSub(); });
   });
 
   // ── Scroll: collapse top bar only when NO desktop menu is open ─────────────

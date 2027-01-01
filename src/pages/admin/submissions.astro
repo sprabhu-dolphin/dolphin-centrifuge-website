@@ -538,6 +538,17 @@ const aiAnswerShare = AI_ANSWER_SHARE;
       color: #94a3b8;
       font-style: italic;
     }
+    .badge-warning {
+      display: inline-block;
+      background: #b42318;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
     .badge-reconnect {
       display: inline-block;
       background: #e8c204;
@@ -1948,6 +1959,10 @@ const aiAnswerShare = AI_ANSWER_SHARE;
         const reconnectBadge = isReturningRecord(r)
           ? `<span class="badge-reconnect">⚡ RETURNING</span>`
           : '';
+        const note = String(r.admin_notes || '');
+        const noteFlags = [['EMAIL NOT SENT', 'EMAIL NOT SENT'], ['SUSPECT', 'SUSPECT']]
+          .filter(([key]) => note.includes(key))
+          .map(([, label]) => `<span class="badge-warning" title="${esc(note)}">${label}</span>`).join(' ');
         const details = r.additional_details
           ? r.additional_details.substring(0, 80) + (r.additional_details.length > 80 ? '…' : '')
           : '-';
@@ -1976,7 +1991,7 @@ const aiAnswerShare = AI_ANSWER_SHARE;
             <td title="${esc(r.additional_details)}">${esc(details)}</td>
             <td class="attrib-cell">${renderAttribution(r)}</td>
             <td class="visitor-cell">${renderVisitorContext(r)}</td>
-            <td>${reconnectBadge}</td>
+            <td>${reconnectBadge} ${noteFlags}</td>
             <td><button class="delete-btn" data-delete-id="${r.id}">Delete</button></td>
           </tr>`;
       }).join('');
@@ -2154,7 +2169,9 @@ const aiAnswerShare = AI_ANSWER_SHARE;
       const hasPaid = visitorHasPaidOrigin(visitor);
 
       if (hasPaid) {
-        return '<span class="va-pill va-pill-ads">Paid &middot; Google</span>';
+        const isGoogle = Boolean(visitor.gclid || visitor.gbraid || visitor.wbraid) || src.includes('google') || !src
+          || /gclid|googleads/.test([src, visitor.first_landing_page, visitor.last_page, visitor.referrer].filter(Boolean).join(' ').toLowerCase());
+        return `<span class="va-pill va-pill-ads">Paid &middot; ${isGoogle ? 'Google' : esc(visitor.source)}</span>`;
       }
       const ai = aiReferralInfo(visitor);
       if (ai) {
